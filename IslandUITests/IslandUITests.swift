@@ -180,6 +180,18 @@ final class IslandUITests: XCTestCase {
         assertExpanded(false, "a peek closes once the pointer leaves")
     }
 
+    func testAPeekFollowsThePointerToTheOtherTab() {
+        launchDemo()
+        element("island.clipboard").hover()
+        XCTAssertTrue(element("clipboard.search").waitForExistence(timeout: 5), "the peek opens on the side that was hovered")
+
+        element("island.spotify").hover()
+        XCTAssertTrue(element("spotify.playpause").waitForExistence(timeout: 5), "hovering the other tab switches the peek to it")
+        assertExpanded(true)
+        statusItem.hover()
+        assertExpanded(false)
+    }
+
     func testAClickedIslandStaysOpenWhenThePointerLeaves() {
         launchDemo()
         element("island.clipboard").click()
@@ -258,16 +270,21 @@ final class IslandUITests: XCTestCase {
         launchDemo()
         element("island.clipboard").click()
         XCTAssertTrue(element("clipboard.row").waitForExistence(timeout: 5))
-        XCTAssertEqual(elements("clipboard.unpin").count, 2)
+        // A row says whether it is pinned. Its pin and delete buttons appear once the pointer is on it.
+        let pinnedRows = elements("clipboard.row").matching(NSPredicate(format: "value == %@", "Pinned"))
+        XCTAssertEqual(pinnedRows.count, 2)
 
+        elements("clipboard.row").element(boundBy: 2).hover()
         element("clipboard.pin").click()
-        let pinned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 3"), object: elements("clipboard.unpin"))
+        let pinned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 3"), object: pinnedRows)
         XCTAssertEqual(XCTWaiter.wait(for: [pinned], timeout: 5), .completed)
 
+        element("clipboard.row").hover()
         element("clipboard.unpin").click()
-        let unpinned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: elements("clipboard.unpin"))
+        let unpinned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: pinnedRows)
         XCTAssertEqual(XCTWaiter.wait(for: [unpinned], timeout: 5), .completed)
 
+        element("clipboard.row").hover()
         element("clipboard.delete").click()
         let deleted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 7"), object: elements("clipboard.row"))
         XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 5), .completed)
@@ -368,10 +385,12 @@ final class IslandUITests: XCTestCase {
     func testVolumeSliderChangesSpotifyVolume() {
         launchDemo()
         element("island.spotify").click()
-        let value = element("spotify.volume.value")
-        wait(for: value, label: "70")
-        element("spotify.volume").adjust(toNormalizedSliderPosition: 0.2)
-        let lowered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", "70"), object: value)
+        // The slider reports its own value; there is no separate number on screen.
+        let slider = element("spotify.volume")
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        XCTAssertEqual(slider.normalizedSliderPosition, 0.7, accuracy: 0.02)
+        slider.adjust(toNormalizedSliderPosition: 0.2)
+        let lowered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in slider.normalizedSliderPosition < 0.5 }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [lowered], timeout: 5), .completed)
     }
 
@@ -416,7 +435,9 @@ final class IslandUITests: XCTestCase {
 
     func testExternalProfileShowsAFloatingCapsule() {
         launchDemo(display: "external")
-        XCTAssertEqual(element("island.root").frame.width, 280, accuracy: 1)
+        // The window is larger than the capsule and mostly transparent, so measure the capsule by its two ends.
+        let width = element("island.spotify").frame.maxX - element("island.clipboard").frame.minX
+        XCTAssertEqual(width, 280, accuracy: 1)
         attachScreenshot("collapsed-external")
         element("island.spotify").click()
         assertExpanded(true)

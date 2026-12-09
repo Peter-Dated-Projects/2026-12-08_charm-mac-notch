@@ -93,10 +93,14 @@ final class SpotifyStore {
 
     func send(_ command: SpotifyCommand) async {
         guard case .ready(var playback) = status else { return }
-        // Show seek and volume where the user put them straight away, rather than snapping back until Spotify replies.
+        // Start from where playback has got to, not from the last poll, or the scrubber would jump back.
+        playback.position = playback.position(after: now().timeIntervalSince(updatedAt))
+        // Show the result straight away, rather than waiting on Spotify's reply. The reply then confirms or corrects it.
         switch command {
         case .seek(let seconds): playback.position = seconds
         case .setVolume(let volume): playback.volume = volume
+        case .playPause where playback.state == .playing: playback.state = .paused
+        case .playPause where playback.state == .paused: playback.state = .playing
         default: break
         }
         apply(.ready(playback))

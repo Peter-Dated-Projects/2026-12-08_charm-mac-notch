@@ -16,8 +16,9 @@ Every state, including the empty and error ones, is in [docs/screenshots/](docs/
 
 ## How it behaves
 
-- **Hover** over the island and it opens as a peek, on the side you hovered (Clipboard on the left, Spotify on the right). Move away and it closes. A peek never takes keyboard focus, so drifting over it while you type costs you nothing.
-- **Click** a tab and it stays open with keyboard focus until you press Escape, click somewhere else, or click the middle of the header. Clicking into the search field does the same.
+- **Hover** over the island and it opens as a peek, on the side you hovered (Clipboard on the left, Spotify on the right). Slide to the other side and the peek follows. Move away and it closes. A peek never takes keyboard focus, so drifting over it while you type costs you nothing.
+- **Click** a tab, or the middle of the header, and it stays open with keyboard focus until you press Escape, click somewhere else, or click the middle of the header again. Clicking into the search field does the same.
+- In the Clipboard tab, a row's pin and delete buttons appear when the pointer or keyboard focus is on it. VoiceOver offers them as actions on the row.
 - Clicking a clipboard entry copies it back to the clipboard. Island never pastes for you.
 - It lives in the menu bar (no Dock icon): **Show Island**, **Hide Island**, **Settings…**, **Quit Island**.
 
@@ -100,7 +101,7 @@ The volume slider is Spotify's own volume, not the system volume.
 ## Testing
 
 ```bash
-./frieren.sh test unit      # 141 tests, about 15 seconds, nothing appears on screen
+./frieren.sh test unit      # 145 tests, about 15 seconds, nothing appears on screen
 ./frieren.sh test ui        # drives the real island with the mouse and keyboard
 ./frieren.sh test           # both
 ./frieren.sh screenshots    # render every state to artifacts/screenshots/
@@ -152,20 +153,23 @@ The project uses Xcode's folder-synchronised groups, so adding a Swift file to o
 
 ## What was verified, and what wasn't
 
-Last verified 2026-12-08 on a 15-inch MacBook Air (notched, 1710 × 1107 points), macOS 26.6, Xcode 26.6, Spotify 1.3.9.
+Last verified 2026-12-09 on a 15-inch MacBook Air (notched, 1710 × 1107 points), macOS 26.6, Xcode 26.6, Spotify 1.3.9.
 
 | Check | Result |
 | --- | --- |
 | Clean build | Passes, no warnings from project code. |
-| Unit tests | 141 pass. |
+| Unit tests | 145 pass. |
 | Off-screen renders of all 19 states | Generated and reviewed by eye. |
-| Placement on the real notched display | Verified. Window flush with the top, 33 pt tall (the real safe-area inset), centred on the notch at x = 855.5. The notch is half a point off the screen's centre, and Island follows the notch. |
+| Placement on the real notched display | Verified. Flush with the top, 33 pt tall (the real safe-area inset), centred on the notch at x = 855.5. The notch is half a point off the screen's centre, and Island follows the notch. |
 | Showing the island doesn't activate the app | Verified. The frontmost app was unchanged after launch. |
 | Real Spotify adapter: status read | Verified against the running app. Units confirmed: position in seconds, duration in milliseconds. |
 | Real Spotify adapter: seek and volume | Verified by writing back current values. Found and fixed the volume off-by-one below. |
 | Arguments can't inject script | Verified. A hostile argument is rejected as a non-integer and nothing runs. |
-| **UI tests** | **Written and compiled, never run.** The runner couldn't start: UI automation isn't enabled on this Mac and the screen was locked. Expect some to need adjusting on their first real run. |
-| **Hover, click, Escape and click-outside on the real panel** | **Not verified live.** Covered by unit tests of the state machine only. |
+| Hover, click, Escape and click-outside on the real panel | Verified with real pointer and key events in demo mode, recorded and reviewed frame by frame. A peek is fully open within about 200 ms of the pointer arriving, follows it to the other tab, and closes on leaving. A click pins; Escape, a click elsewhere, and a second click on the header's middle each close it. The app in front never changed. |
+| Clicking through the window's transparent area | Verified. Clicks and hover reach the app underneath. |
+| Accessibility tree | Verified by reading it directly: every control has a role and a label, sliders report "70 percent" and "0:42", and a row's Pin, Unpin and Delete actions work and update its state. |
+| **UI tests** | **Compiled, never run.** macOS's Automation Mode is off on this Mac and turning it on needs the owner's password. Expect some to need adjusting on their first real run. |
+| **VoiceOver and Full Keyboard Access, used by a person** | **Not verified.** Only the tree they read from was checked. |
 | **Clipboard permission prompt and the Ask / Always Allow / Always Deny settings** | **Not verified live.** Needs a person to answer the system alert. |
 | **Spotify Automation consent prompt and denial** | **Not verified live.** Same reason. |
 | **Play/pause, next and previous against real Spotify** | **Not run**, to avoid changing what was playing. |
@@ -173,8 +177,8 @@ Last verified 2026-12-08 on a 15-inch MacBook Air (notched, 1710 × 1107 points)
 
 ### Manual checks still to do
 
-1. Run `./frieren.sh run`. Rest the pointer on each side of the island, then move away. Click a tab, press Escape. Click a tab, click elsewhere.
-2. After Escape, keep typing in the app you were in. The keystrokes should land there.
+1. After pinning the island and pressing Escape, keep typing in the app you were in. The keystrokes should land there.
+2. Turn on Keyboard navigation in System Settings, pin the Clipboard tab, and Tab through it. A focused row should show its pin and delete buttons.
 3. In the Clipboard tab, turn on history. Copy some text in another app and answer the alert. Try Ask, Always Allow and Always Deny.
 4. With Spotify playing, open the Spotify tab and answer the Automation prompt. Try play/pause, next, previous, seek and volume.
 5. Quit Spotify and confirm Island shows **Spotify isn't running** and doesn't relaunch it.
@@ -183,7 +187,8 @@ Last verified 2026-12-08 on a 15-inch MacBook Air (notched, 1710 × 1107 points)
 ## Decisions that differ from the v1 spec
 
 - **Hover expands.** The spec said hover should only highlight. Changed at Peter's request on 2026-12-08. Hover opens a peek that takes no keyboard focus; a click pins.
-- **Size beside a notch comes from the notch.** The spec's 280 × 44 is used for the floating capsule. Beside a notch the island is the notch's width plus 110 pt each side, and the notch's height.
+- **Size beside a notch comes from the notch.** The spec's 280 × 44 is used for the floating capsule. Beside a notch the island is the notch's width plus 64 pt each side, and the notch's height.
+- **Each tab has its own height.** The spec's 420 × 300 became 420 wide with the header plus 276 pt for Clipboard and 150 pt for Spotify. The player needs less room than a list, and the island resizes between them.
 - **A floating capsule stays out of full-screen Spaces.** It would cover the full-screen app's own controls. Beside a notch the island sits in the menu-bar band, so it does follow you into full screen.
 - **Clear removes pinned entries too**, after a confirmation that says so. A clear that left things behind would be a poor privacy control.
 - **Not sandboxed, hardened runtime off, ad-hoc signed.** This is a personal build, not an App Store one. See the limitation below.
@@ -191,8 +196,8 @@ Last verified 2026-12-08 on a 15-inch MacBook Air (notched, 1710 × 1107 points)
 ## Known limitations
 
 - **Permissions may be asked again after a rebuild.** The app is ad-hoc signed, and macOS ties clipboard and Automation permission to the signature. Setting a development team in Xcode's Signing settings gives a stable identity.
-- **Beside a notch the island covers part of the menu bar.** About 110 pt each side. If your menus or status icons reach the notch, the ones nearest it sit under the island.
-- **Hovering near the notch opens the island.** There's a 200 ms dwell so that sweeping past doesn't trigger it, but resting there will. There's no setting to turn hover off yet.
+- **Beside a notch the island covers part of the menu bar.** 64 pt each side while collapsed, and 420 pt in all while open. If your menus or status icons reach the notch, the ones nearest it sit under the island.
+- **Hovering near the notch opens the island.** The dwell is 50 ms, short enough to feel immediate. A pointer crossing at speed doesn't trigger it, but one moving slowly along the menu bar will. There's no setting to slow it down or turn hover off yet.
 - **One island, on the primary display.** There's no display picker.
 - **Spotify volume 99 isn't reachable.** Spotify stores one less than it's told for 1–99, so Island asks for one more. That makes every other value exact and turns 99 into 100.
 - **Spotify Connect.** When playback is on another device, the desktop app may report incomplete metadata. Island shows what it's given and never fills in gaps.

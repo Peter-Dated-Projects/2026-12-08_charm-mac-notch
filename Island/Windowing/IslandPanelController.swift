@@ -31,38 +31,54 @@ final class IslandPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Hosts the SwiftUI content and reports when the pointer enters or leaves the panel.
+/// Hosts the SwiftUI content and reports pointer movement over the panel's window.
 private final class IslandHostingView<Content: View>: NSHostingView<Content> {
-    var pointerEntered: (() -> Void)?
-    var pointerExited: (() -> Void)?
+    var pointerMoved: (() -> Void)?
     private var pointerTrackingArea: NSTrackingArea?
 
     /// Lets controls respond to the first click even though the app is never active.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// A click on SwiftUI content must not pull keyboard focus into the panel by itself. Left alone, the hosting
+    /// view claims focus for some clicks (the header's middle) and not others (a clipboard row), which pinned
+    /// the island on mouse-down and let the same click's mouse-up close it. The search field is a real AppKit
+    /// text view underneath, so it still takes focus when clicked.
+    override var needsPanelToBecomeKey: Bool { false }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         guard pointerTrackingArea == nil else { return }
         // activeAlways, because Island is never the active app and the default only tracks for the active one.
-        // inVisibleRect keeps the area matched to the panel as it grows and shrinks.
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        // The area covers the whole window, most of which is transparent; the state decides what the pointer is over.
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
         addTrackingArea(area)
         pointerTrackingArea = area
     }
 
-    // SwiftUI installs tracking areas on this view too, so only events for our own area count.
+    // Every one of these means the same thing: look at where the pointer is now. SwiftUI's own tracking areas
+    // deliver here too, which is harmless for that reason. `event.trackingArea` must not be read to tell them
+    // apart: it raises an exception on a move event.
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        if event.trackingArea === pointerTrackingArea { pointerEntered?() }
+        pointerMoved?()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        pointerMoved?()
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        if event.trackingArea === pointerTrackingArea { pointerExited?() }
+        pointerMoved?()
     }
 }
 
-/// Owns the panel: lifecycle, position, size, expansion, focus and screen changes.
+/// Owns the panel: lifecycle, position, focus, dismissal and screen changes.
+///
+/// The window is one fixed size, big enough for the largest expanded island, and mostly transparent. macOS
+/// passes clicks and hover through transparent pixels to whatever is underneath, so the window never has to be
+/// resized to open or close the island. Resizing it mid-animation is what used to make the island jump.
 /// It knows nothing about Clipboard or Spotify; it is handed an opaque root view.
 @MainActor
 final class IslandPanelController {
@@ -75,7 +91,6 @@ final class IslandPanelController {
     private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
     private var outsideClickMonitor: Any?
     private var localMonitor: Any?
-    private var pendingShrink: DispatchWorkItem?
     private(set) var isVisible = false
 
     init(state: IslandState, displayProvider: DisplayLayoutProviding, metrics: @escaping () -> IslandMetrics, rootView: AnyView) {
@@ -114,51 +129,31 @@ final class IslandPanelController {
         var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         if placement.style != .floating { behavior.insert(.fullScreenAuxiliary) }
         panel.collectionBehavior = behavior
-        panel.setFrame(placement.windowFrame(expanded: state.isExpanded), display: true)
+        panel.setFrame(placement.windowFrame, display: true)
     }
 
     /// Wired to `IslandState.expansionDidChange` by the composition root.
     func expansionChanged(_ expanded: Bool) {
-        pendingShrink?.cancel()
-        pendingShrink = nil
-        guard let panel else {
-            state.isPresentedExpanded = expanded
-            return
-        }
-
+        log.debug("expanded \(expanded) pinned \(self.state.isPinned) tab \(self.state.selectedTab.rawValue, privacy: .public)")
+        guard let panel else { return }
         if expanded {
-            // Grow the window first, with the collapsed content still drawn. Flipping the presented state on the
-            // next turn means only the content animates, not its position inside a window that just jumped.
-            panel.setFrame(state.placement.windowFrame(expanded: true), display: true)
             // Focus becomes possible, but is only taken when the island is pinned: see pinnedChanged.
             panel.allowsKey = true
             installDismissalMonitors()
-            DispatchQueue.main.async { [state] in
-                if state.isExpanded { state.isPresentedExpanded = true }
-            }
         } else {
             removeDismissalMonitors()
-            state.isPresentedExpanded = false
             returnKeyboardFocus()
-            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            let shrink = DispatchWorkItem { [weak self] in self?.shrinkAfterCollapse() }
-            pendingShrink = shrink
-            DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0 : DesignTokens.transitionDuration + 0.05), execute: shrink)
         }
     }
 
     /// Wired to `IslandState.pinnedDidChange`. Pinning is a deliberate click, so the panel takes keyboard focus
     /// and Escape and keyboard navigation work. A hover peek never gets here.
     func pinnedChanged(_ pinned: Bool) {
+        log.debug("pinned \(pinned)")
         guard pinned, let panel, !panel.isKeyWindow else { return }
         panel.makeKey()
         // No field is focused until the user clicks one.
         panel.makeFirstResponder(nil)
-    }
-
-    private func shrinkAfterCollapse() {
-        guard let panel, !state.isExpanded else { return }
-        panel.setFrame(state.placement.windowFrame(expanded: false), display: true)
     }
 
     /// Hands keyboard focus back to the app the user was in. A non-activating panel only gives up key status when
@@ -178,18 +173,23 @@ final class IslandPanelController {
         let hostingView = IslandHostingView(rootView: rootView)
         // The controller owns the frame. Without this the hosting view tries to resize the window to fit its content.
         hostingView.sizingOptions = []
-        // Resting on the island opens a peek and leaving closes it. The state owns the timing.
-        hostingView.pointerEntered = { [state] in state.pointerEntered() }
-        hostingView.pointerExited = { [state] in state.pointerExited() }
+        // Resting on the island opens a peek and leaving closes it. The state owns the geometry and the timing.
+        hostingView.pointerMoved = { [state] in state.pointerMoved() }
         panel.contentView = hostingView
         self.panel = panel
 
         observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification) { $0.reposition() }
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { $0.reposition() }
         // Clicking the search field during a hover peek gives the panel focus, which pins it open.
-        observe(NotificationCenter.default, NSWindow.didBecomeKeyNotification, object: panel) { $0.state.pin() }
+        observe(NotificationCenter.default, NSWindow.didBecomeKeyNotification, object: panel) {
+            log.debug("panel gained keyboard focus")
+            $0.state.pin()
+        }
         // Focus moving to another window dismisses a pinned island.
-        observe(NotificationCenter.default, NSWindow.didResignKeyNotification, object: panel) { $0.state.collapse() }
+        observe(NotificationCenter.default, NSWindow.didResignKeyNotification, object: panel) {
+            log.debug("panel lost keyboard focus")
+            $0.state.collapse()
+        }
         return panel
     }
 
@@ -214,6 +214,7 @@ final class IslandPanelController {
         let mouseDowns: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         // Clicks in other apps. Mouse-down monitoring needs no Accessibility permission; only key events do.
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseDowns) { [weak self] _ in
+            log.debug("click outside")
             MainActor.assumeIsolated { self?.state.collapse() }
         }
         // Escape, plus clicks on Island's own other surfaces (its menu-bar item, Settings), which the global

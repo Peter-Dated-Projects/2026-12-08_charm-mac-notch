@@ -18,9 +18,10 @@ final class SnapshotTests: XCTestCase {
         await (environment.clipboardMonitor as? PollingClipboardMonitor)?.poll()
         if let tab { environment.state.open(tab) }
 
-        let placement = environment.state.placement
-        let isExpanded = tab != nil
-        let size = placement.windowFrame(expanded: isExpanded).size
+        // The island's body as shown, plus the margin its shadow and notch flare are drawn in.
+        let body = environment.state.currentBody
+        let margin = DesignTokens.shadowPadding
+        let size = CGSize(width: body.width + 2 * margin, height: body.height + margin)
         let content = IslandRootView(state: environment.state, clipboard: environment.clipboard, spotify: environment.spotify)
             .frame(width: size.width, height: size.height)
             // A mid-grey backdrop shows the island's outline, which a black one would hide.

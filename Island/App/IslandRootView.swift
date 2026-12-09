@@ -1,7 +1,9 @@
 import SwiftUI
 
 /// The island itself: a header that is always visible, plus the selected tab's content when expanded.
-/// The same header serves both states, so the two hit targets become the two tabs without moving.
+///
+/// The window around it never changes size. Opening, closing and changing tab only change the size of the shape
+/// drawn here, so the whole transition is one SwiftUI animation with nothing to fall out of step.
 struct IslandRootView: View {
     let state: IslandState
     let clipboard: ClipboardStore
@@ -10,12 +12,16 @@ struct IslandRootView: View {
 
     var body: some View {
         let placement = state.placement
-        let expanded = state.isPresentedExpanded
-        let size = expanded ? placement.expanded.size : placement.collapsed.size
+        let expanded = state.isExpanded
+        let tab = state.selectedTab
+        let size = placement.body(expanded: expanded, tab: tab).size
+        let headerHeight = placement.collapsed.height
+        let radius = cornerRadius(expanded: expanded)
+        let motion = reduceMotion ? nil : (expanded ? DesignTokens.open : DesignTokens.close)
 
         ZStack(alignment: .top) {
             if expanded {
-                // A click on the window's transparent shadow margin still counts as a click outside.
+                // The shadow around the island belongs to the window, so a click on it still counts as outside.
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { state.collapse() }
@@ -23,23 +29,38 @@ struct IslandRootView: View {
             }
 
             VStack(spacing: 0) {
-                IslandHeader(state: state, clipboard: clipboard, spotify: spotify, expanded: expanded, width: size.width)
-                    .frame(height: placement.collapsed.height)
-                if expanded {
-                    Group {
-                        switch state.selectedTab {
-                        case .clipboard: ClipboardTabView(store: clipboard)
-                        case .spotify: SpotifyTabView(store: spotify)
+                IslandHeader(state: state, clipboard: clipboard, spotify: spotify, expanded: expanded)
+                    .frame(height: headerHeight)
+                // One slot, anchored at its top, so a tab that is fading out stays exactly where it was.
+                ZStack(alignment: .top) {
+                    if expanded {
+                        Group {
+                            switch tab {
+                            case .clipboard: ClipboardTabView(store: clipboard)
+                            case .spotify: SpotifyTabView(store: spotify)
+                            }
                         }
+                        // Laid out at its final size from the first frame, so nothing reflows while the shape grows.
+                        .frame(width: placement.expanded.width, height: placement.expanded(tab).height - headerHeight)
+                        .id(tab)
+                        .transition(reduceMotion ? .identity : Self.contentTransition)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .transition(.opacity)
                 }
+                .frame(width: placement.expanded.width, height: max(0, size.height - headerHeight), alignment: .top)
             }
             .frame(width: size.width, height: size.height, alignment: .top)
-            .clipped()
-            .background(IslandBackground(style: placement.style, expanded: expanded))
-            .animation(reduceMotion ? nil : DesignTokens.transition, value: expanded)
+            .clipShape(
+                UnevenRoundedRectangle(
+                    topLeadingRadius: placement.style == .floating ? radius : 0,
+                    bottomLeadingRadius: radius,
+                    bottomTrailingRadius: radius,
+                    topTrailingRadius: placement.style == .floating ? radius : 0,
+                    style: .continuous
+                )
+            )
+            .background(IslandBackground(style: placement.style, radius: radius, expanded: expanded))
+            .animation(motion, value: expanded)
+            .animation(motion, value: tab)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
@@ -47,49 +68,55 @@ struct IslandRootView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("island.root")
         .accessibilityLabel("Island")
-        .accessibilityValue(state.isExpanded ? "expanded" : "collapsed")
+        .accessibilityValue(expanded ? "expanded" : "collapsed")
+    }
+
+    /// The outgoing tab is gone before the incoming one arrives, so two screens of text are never read through
+    /// each other.
+    private static let contentTransition = AnyTransition.asymmetric(
+        insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.05)),
+        removal: .opacity.animation(.easeIn(duration: 0.06))
+    )
+
+    private func cornerRadius(expanded: Bool) -> CGFloat {
+        if expanded { return DesignTokens.expandedRadius }
+        return state.placement.style == .floating ? DesignTokens.floatingCollapsedRadius : DesignTokens.notchCollapsedRadius
     }
 }
 
 // MARK: - Header
 
+/// Two hit targets that become the two tabs, with a neutral gap between them where the notch is.
+///
+/// Each side keeps its icon a fixed distance from the island's outer edge in both states, and its title grows
+/// inward from there. So as the island widens the icons ride its edges; nothing swaps position.
 private struct IslandHeader: View {
     let state: IslandState
     let clipboard: ClipboardStore
     let spotify: SpotifyStore
     let expanded: Bool
-    /// Width of the island body the header spans.
-    let width: CGFloat
 
     var body: some View {
-        let notchWidth = state.placement.notchWidth
-        let wrapsNotch = notchWidth != nil
-        let edgePadding: CGFloat = wrapsNotch ? 4 : 6
-        // Beside a notch both areas get the same fixed width, so the gap between them lines up with the notch.
-        // Floating, they take their natural size and the neutral area gets whatever is left.
-        let earWidth = notchWidth.map { max(0, (width - $0) / 2 - edgePadding) }
-
         HStack(spacing: 0) {
             HeaderTarget(
                 identifier: "island.clipboard",
                 label: clipboardSpokenLabel,
                 isSelected: expanded && state.selectedTab == .clipboard,
-                width: earWidth,
-                action: { state.open(.clipboard) },
-                onHover: { state.pointerOver(.clipboard) }
+                isExpanded: expanded,
+                edge: .leading,
+                action: { state.open(.clipboard) }
             ) {
-                clipboardLabel
+                clipboardIcon
+                title(expanded ? IslandTab.clipboard.title : nil, for: .clipboard, growsFrom: .leading)
             }
-            .layoutPriority(1)
 
-            // The neutral area. Beside a notch it is exactly the notch's width, keeping content out from under it.
+            // Beside a notch this is exactly the notch's width, which keeps content out from under it.
             Button(action: state.toggle) {
                 Color.clear.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(width: notchWidth)
-            .frame(maxWidth: wrapsNotch ? nil : .infinity, maxHeight: .infinity)
-            .onHover { if $0 { state.pointerOver(nil) } }
+            .frame(width: state.placement.neutralWidth)
+            .frame(maxHeight: .infinity)
             .accessibilityIdentifier("island.neutral")
             .accessibilityLabel(expanded ? "Collapse Island" : "Expand Island")
 
@@ -97,73 +124,77 @@ private struct IslandHeader: View {
                 identifier: "island.spotify",
                 label: spotifySpokenLabel,
                 isSelected: expanded && state.selectedTab == .spotify,
-                width: earWidth,
-                action: { state.open(.spotify) },
-                onHover: { state.pointerOver(.spotify) }
+                isExpanded: expanded,
+                edge: .trailing,
+                action: { state.open(.spotify) }
             ) {
-                spotifyLabel(compact: wrapsNotch)
+                title(spotifyTitle, for: .spotify, growsFrom: .trailing)
+                spotifyIcon
             }
-            .layoutPriority(1)
         }
-        .padding(.horizontal, edgePadding)
+    }
+
+    /// A tab's title. It is always part of the layout and opens by growing from its icon, rather than being
+    /// inserted and removed, so it never has to be placed anew while the island is changing size.
+    private func title(_ text: String?, for tab: IslandTab, growsFrom edge: HorizontalAlignment) -> some View {
+        let isSelected = expanded && state.selectedTab == tab
+        return Text(text ?? tab.title)
+            .font(.islandLabel)
+            .foregroundStyle(isSelected ? DesignTokens.textPrimary : (expanded ? DesignTokens.textTertiary : DesignTokens.textSecondary))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: 120)
+            .fixedSize()
+            .padding(edge == .leading ? .leading : .trailing, 6)
+            .frame(width: text == nil ? 0 : nil, alignment: Alignment(horizontal: edge, vertical: .center))
+            .clipped()
+            .opacity(text == nil ? 0 : 1)
+            .accessibilityHidden(true)
+    }
+
+    /// Expanded, the tab's name. Collapsed, a floating capsule has room for the track; beside a notch the
+    /// icon stands alone.
+    private var spotifyTitle: String? {
+        if expanded { return IslandTab.spotify.title }
+        return state.placement.notchWidth == nil ? spotify.nowPlaying?.title : nil
     }
 
     // MARK: Clipboard
 
-    @ViewBuilder private var clipboardLabel: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "doc.on.clipboard")
-                .font(.system(size: 13, weight: .semibold))
-            if expanded {
-                Text(IslandTab.clipboard.title).font(.system(size: 12, weight: .semibold))
-            } else if clipboard.status == .needsPermission || clipboard.status == .denied {
-                Circle().fill(DesignTokens.warning).frame(width: 6, height: 6)
-            } else if clipboard.totalCount > 0 {
-                Text("\(clipboard.totalCount)")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+    private var clipboardNeedsAttention: Bool {
+        clipboard.status == .needsPermission || clipboard.status == .denied
+    }
+
+    private var clipboardIcon: some View {
+        Image(systemName: "doc.on.clipboard")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(iconTint(for: .clipboard, isLive: clipboard.status == .capturing))
+            .frame(width: 16, height: 16)
+            .overlay(alignment: .topTrailing) {
+                if clipboardNeedsAttention {
+                    Circle().fill(DesignTokens.warning).frame(width: 5, height: 5).offset(x: 2, y: -1)
+                }
             }
-        }
-        .foregroundStyle(tint(for: .clipboard))
     }
 
     private var clipboardSpokenLabel: String {
         if expanded { return "Clipboard" }
-        switch clipboard.status {
-        case .needsPermission, .denied: return "Clipboard, needs attention"
-        default: return clipboard.totalCount == 1 ? "Clipboard, 1 item" : "Clipboard, \(clipboard.totalCount) items"
-        }
+        if clipboardNeedsAttention { return "Clipboard, needs attention" }
+        return clipboard.totalCount == 1 ? "Clipboard, 1 item" : "Clipboard, \(clipboard.totalCount) items"
     }
 
     // MARK: Spotify
 
-    @ViewBuilder private func spotifyLabel(compact: Bool) -> some View {
-        HStack(spacing: 6) {
-            if expanded {
-                Image(systemName: "music.note").font(.system(size: 12, weight: .semibold))
-                Text(IslandTab.spotify.title).font(.system(size: 12, weight: .semibold))
-            } else if let nowPlaying = spotify.nowPlaying {
-                PlaybackBars(isAnimating: nowPlaying.isPlaying)
-                    .foregroundStyle(DesignTokens.accent)
-                let title = Text(nowPlaying.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if compact {
-                    // Beside a notch the area has a fixed width, so the title takes what is left of it.
-                    title
-                } else {
-                    // Floating: as wide as the title needs, up to a cap, so the summary hugs the capsule's edge.
-                    title.frame(maxWidth: 150).fixedSize(horizontal: true, vertical: false)
-                }
-            } else {
-                Image(systemName: "music.note").font(.system(size: 12, weight: .semibold))
-                if !compact {
-                    Text(IslandTab.spotify.title).font(.system(size: 12, weight: .medium))
-                }
-            }
+    @ViewBuilder private var spotifyIcon: some View {
+        if let nowPlaying = spotify.nowPlaying {
+            PlaybackBars(isAnimating: nowPlaying.isPlaying)
+                .foregroundStyle(nowPlaying.isPlaying ? DesignTokens.accent : iconTint(for: .spotify, isLive: true))
+        } else {
+            Image(systemName: "music.note")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(iconTint(for: .spotify, isLive: false))
+                .frame(width: 16, height: 16)
         }
-        .foregroundStyle(expanded || spotify.nowPlaying != nil ? tint(for: .spotify) : DesignTokens.textTertiary)
     }
 
     private var spotifySpokenLabel: String {
@@ -172,45 +203,49 @@ private struct IslandHeader: View {
         return "Spotify, \(nowPlaying.isPlaying ? "playing" : "paused") \(nowPlaying.title)"
     }
 
-    private func tint(for tab: IslandTab) -> Color {
-        !expanded || state.selectedTab == tab ? DesignTokens.textPrimary : DesignTokens.textSecondary
+    /// Collapsed, an icon is bright while its module has something going on and dim otherwise.
+    /// Expanded, brightness marks the selected tab instead.
+    private func iconTint(for tab: IslandTab, isLive: Bool) -> Color {
+        if expanded { return state.selectedTab == tab ? DesignTokens.textPrimary : DesignTokens.textTertiary }
+        return isLive ? DesignTokens.textPrimary : DesignTokens.glyph
     }
 }
 
-/// One of the two header hit targets. Hovering highlights it and tells the state which tab a peek should show;
-/// clicking pins the island open. Whether the pointer is on the island at all is tracked by the panel.
+/// One of the two header hit targets. Resting the pointer on it peeks at its tab (the state works that out from
+/// the pointer's position); clicking pins the island open on it.
 private struct HeaderTarget<Label: View>: View {
     let identifier: String
     let label: String
     let isSelected: Bool
-    /// Fixed width, or nil to fit the content.
-    let width: CGFloat?
+    let isExpanded: Bool
+    /// The side of the island this target sits on. Its content hugs that edge.
+    let edge: HorizontalAlignment
     let action: () -> Void
-    let onHover: () -> Void
     @ViewBuilder let content: Label
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            content
+            HStack(spacing: 0) { content }
                 .padding(.horizontal, 10)
-                .frame(width: width)
-                .frame(maxHeight: .infinity)
-                .background(
-                    Capsule()
-                        .fill(isSelected ? DesignTokens.surfaceStrong : (isHovered ? DesignTokens.surface : .clear))
-                        .padding(.vertical, 4)
-                )
+                .frame(height: 24)
+                .background(Capsule().fill(fill))
+                .padding(.horizontal, DesignTokens.contentInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            isHovered = hovering
-            if hovering { onHover() }
-        }
+        .onHover { isHovered = $0 }
+        .animation(DesignTokens.quick, value: isHovered)
         .accessibilityIdentifier(identifier)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var fill: Color {
+        guard isExpanded else { return .clear }
+        if isSelected { return DesignTokens.surfaceStrong }
+        return isHovered ? DesignTokens.surface : .clear
     }
 }
 
@@ -218,28 +253,38 @@ private struct HeaderTarget<Label: View>: View {
 
 private struct IslandBackground: View {
     let style: IslandPlacement.Style
+    let radius: CGFloat
     let expanded: Bool
 
     var body: some View {
         Group {
             switch style {
             case .floating:
-                let shape = RoundedRectangle(
-                    cornerRadius: expanded ? DesignTokens.expandedRadius : DesignTokens.floatingCollapsedRadius,
-                    style: .continuous
-                )
+                let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
                 shape.fill(DesignTokens.background).overlay(shape.strokeBorder(DesignTokens.hairline))
             case .notch:
                 // Drawn wider than the body by the flare, so the body's content width is unaffected.
-                NotchShape(
-                    flare: DesignTokens.notchFlare,
-                    bottomRadius: expanded ? DesignTokens.expandedRadius : DesignTokens.notchCollapsedRadius
-                )
-                .fill(DesignTokens.background)
-                .padding(.horizontal, -DesignTokens.notchFlare)
+                let shape = NotchShape(flare: DesignTokens.notchFlare, bottomRadius: radius)
+                shape
+                    .fill(DesignTokens.background)
+                    // A hairline that fades in down the sides, so the panel has an edge against dark windows
+                    // while the top stays seamless with the notch and the screen's edge.
+                    .overlay(
+                        shape
+                            .stroke(
+                                LinearGradient(
+                                    stops: [.init(color: .clear, location: 0.25), .init(color: DesignTokens.hairline, location: 1)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1
+                            )
+                            .opacity(expanded ? 1 : 0)
+                    )
+                    .padding(.horizontal, -DesignTokens.notchFlare)
             }
         }
-        .shadow(color: .black.opacity(expanded ? 0.45 : 0), radius: 12, y: 6)
+        .shadow(color: .black.opacity(expanded ? 0.4 : 0), radius: 14, y: 8)
     }
 }
 

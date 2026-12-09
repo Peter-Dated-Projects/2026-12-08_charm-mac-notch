@@ -2,14 +2,19 @@ import CoreGraphics
 
 /// Tunable sizes for the island, in points. Sizes are targets; `IslandPlacement` clamps them to the display.
 struct IslandMetrics: Equatable {
+    /// The floating capsule. Beside a notch the collapsed size comes from the notch instead.
     var collapsedSize = CGSize(width: 280, height: 44)
-    var expandedSize = CGSize(width: 420, height: 300)
+    var expandedWidth: CGFloat = 420
+    /// Height of each tab's content, below the header. The island morphs between them.
+    var contentHeights: [IslandTab: CGFloat] = [.clipboard: 276, .spotify: 150]
     /// Gap between the menu-bar edge and a floating capsule. User-configurable.
     var topInset: CGFloat = 6
     /// Minimum distance kept from the screen edges.
     var screenMargin: CGFloat = 8
-    /// Width of each content area beside a physical notch.
-    var notchEarWidth: CGFloat = 110
+    /// Width of each icon area beside a physical notch while collapsed.
+    var notchEarWidth: CGFloat = 64
+    /// Width of the middle of a floating capsule's header that belongs to neither tab.
+    var floatingNeutralWidth: CGFloat = 56
 }
 
 /// Where the island sits on a display, in both states. Pure geometry: no AppKit, so every display shape is unit-testable.
@@ -23,7 +28,12 @@ struct IslandPlacement: Equatable {
 
     var style: Style
     var collapsed: CGRect
+    /// The largest the island gets: the tallest tab. The window is sized for this and never changes.
     var expanded: CGRect
+    /// Width in the middle of the header that belongs to neither tab: the notch, or a gap in a floating capsule.
+    var neutralWidth: CGFloat
+    /// Expanded height per tab, header included. Never more than `expanded.height`.
+    private var heights: [IslandTab: CGFloat]
 
     /// Width to keep clear in the middle of the header, when there is a notch to wrap.
     var notchWidth: CGFloat? {
@@ -41,35 +51,65 @@ struct IslandPlacement: Equatable {
             return CGRect(x: x, y: top - height, width: width, height: height)
         }
 
-        if let notch = display.notch {
-            // Flush with the top of the screen and centred on the notch itself, which need not be the screen centre.
-            let top = display.frame.maxY
-            let collapsedWidth = min(notch.width + 2 * metrics.notchEarWidth, maxWidth)
-            let expandedWidth = min(max(metrics.expandedSize.width, collapsedWidth), maxWidth)
-            let expandedHeight = max(notch.height, min(notch.height + metrics.expandedSize.height, top - lowestY))
+        // The header is the collapsed island, so every expanded height is that plus the tab's content.
+        func placement(style: Style, centerX: CGFloat, top: CGFloat, collapsedSize: CGSize, neutralWidth: CGFloat) -> IslandPlacement {
+            let collapsedWidth = min(collapsedSize.width, maxWidth)
+            let expandedWidth = min(max(metrics.expandedWidth, collapsedWidth), maxWidth)
+            let heights = metrics.contentHeights.mapValues {
+                max(collapsedSize.height, min(collapsedSize.height + $0, top - lowestY))
+            }
             return IslandPlacement(
-                style: .notch(width: notch.width, height: notch.height),
-                collapsed: rect(centerX: notch.midX, top: top, width: collapsedWidth, height: notch.height),
-                expanded: rect(centerX: notch.midX, top: top, width: expandedWidth, height: expandedHeight)
+                style: style,
+                collapsed: rect(centerX: centerX, top: top, width: collapsedWidth, height: collapsedSize.height),
+                expanded: rect(centerX: centerX, top: top, width: expandedWidth, height: heights.values.max() ?? collapsedSize.height),
+                neutralWidth: neutralWidth,
+                heights: heights
             )
         }
 
-        let top = display.visibleFrame.maxY - metrics.topInset
-        let collapsedHeight = metrics.collapsedSize.height
-        let expandedHeight = max(collapsedHeight, min(metrics.expandedSize.height, top - lowestY))
-        return IslandPlacement(
+        if let notch = display.notch {
+            // Flush with the top of the screen and centred on the notch itself, which need not be the screen centre.
+            return placement(
+                style: .notch(width: notch.width, height: notch.height),
+                centerX: notch.midX,
+                top: display.frame.maxY,
+                collapsedSize: CGSize(width: notch.width + 2 * metrics.notchEarWidth, height: notch.height),
+                neutralWidth: notch.width
+            )
+        }
+        return placement(
             style: .floating,
-            collapsed: rect(centerX: display.frame.midX, top: top, width: min(metrics.collapsedSize.width, maxWidth), height: collapsedHeight),
-            expanded: rect(centerX: display.frame.midX, top: top, width: min(metrics.expandedSize.width, maxWidth), height: expandedHeight)
+            centerX: display.frame.midX,
+            top: display.visibleFrame.maxY - metrics.topInset,
+            collapsedSize: metrics.collapsedSize,
+            neutralWidth: metrics.floatingNeutralWidth
         )
     }
 
-    /// Frame of the panel window: the island body plus room for the notch flare (collapsed) or the shadow (expanded).
-    /// Both states share the same top edge and horizontal centre, so the island never appears to move.
-    func windowFrame(expanded isExpanded: Bool) -> CGRect {
-        let body = isExpanded ? expanded : collapsed
-        let side: CGFloat = isExpanded ? DesignTokens.shadowPadding : (style == .floating ? 0 : DesignTokens.notchFlare)
-        let bottom: CGFloat = isExpanded ? DesignTokens.shadowPadding : 0
-        return CGRect(x: body.minX - side, y: body.minY - bottom, width: body.width + 2 * side, height: body.height + bottom)
+    /// The island's body when showing `tab` expanded. Every tab shares the width, top edge and centre.
+    func expanded(_ tab: IslandTab) -> CGRect {
+        let height = heights[tab] ?? expanded.height
+        return CGRect(x: expanded.minX, y: expanded.maxY - height, width: expanded.width, height: height)
+    }
+
+    /// The island's body in the given state.
+    func body(expanded isExpanded: Bool, tab: IslandTab) -> CGRect {
+        isExpanded ? expanded(tab) : collapsed
+    }
+
+    /// Which tab's header area a screen point is over within `body`, or nil for the neutral middle and for
+    /// anything below the header. The header view lays itself out from the same numbers.
+    func headerTab(at point: CGPoint, in body: CGRect) -> IslandTab? {
+        guard body.contains(point), point.y >= body.maxY - collapsed.height else { return nil }
+        if point.x < body.midX - neutralWidth / 2 { return .clipboard }
+        if point.x > body.midX + neutralWidth / 2 { return .spotify }
+        return nil
+    }
+
+    /// Frame of the panel window: the largest body plus room for its shadow. It is the same in every state,
+    /// so opening and closing never resize or move a window; only the shape drawn inside it changes.
+    var windowFrame: CGRect {
+        let padding = DesignTokens.shadowPadding
+        return CGRect(x: expanded.minX - padding, y: expanded.minY - padding, width: expanded.width + 2 * padding, height: expanded.height + padding)
     }
 }

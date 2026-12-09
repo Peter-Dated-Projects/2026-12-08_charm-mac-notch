@@ -114,7 +114,7 @@ cmd_status() {
 }
 
 cmd_logs() {
-  log stream --level info --style compact --predicate 'subsystem == "app.charm.Island"'
+  log stream --level debug --style compact --predicate 'subsystem == "app.charm.Island"'
 }
 
 # run_tests <name> <xcodebuild args...>

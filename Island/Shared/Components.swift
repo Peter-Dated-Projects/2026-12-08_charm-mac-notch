@@ -1,51 +1,152 @@
 import SwiftUI
 
-/// Small square icon button with a hover highlight and a spoken label.
+/// Round glyph button. It brightens and fills on hover and dips when pressed.
 struct IconButton: View {
     let systemName: String
     let label: String
     var tint: Color = DesignTokens.textSecondary
+    var size: CGFloat = 24
+    var glyphSize: CGFloat = 11
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: glyphSize, weight: .semibold))
                 .foregroundStyle(isHovered ? DesignTokens.textPrimary : tint)
-                .frame(width: 22, height: 22)
+                .frame(width: size, height: size)
                 .background(Circle().fill(isHovered ? DesignTokens.surfaceStrong : .clear))
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
         .onHover { isHovered = $0 }
+        .animation(DesignTokens.quick, value: isHovered)
         .accessibilityLabel(label)
         .help(label)
     }
 }
 
-/// Compact text button used for inline actions.
+/// Gives any custom-drawn button the same press: a small dip, back on release.
+struct PressableStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(DesignTokens.quick, value: configuration.isPressed)
+    }
+}
+
+/// The island's one text button, in four weights of emphasis.
 struct PillButtonStyle: ButtonStyle {
-    enum Kind { case normal, prominent, destructive }
+    enum Kind {
+        /// No fill until hovered. For secondary actions that sit beside content.
+        case quiet
+        case normal
+        /// The one action a state is asking for.
+        case prominent
+        case destructive
+    }
+
     var kind: Kind = .normal
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 10)
-            .frame(height: 22)
-            .background(Capsule().fill(kind == .prominent ? DesignTokens.textPrimary : DesignTokens.surfaceStrong))
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .contentShape(Capsule())
+        PillBody(kind: kind, configuration: configuration)
     }
 
-    private var foreground: Color {
-        switch kind {
-        case .normal: DesignTokens.textPrimary
-        case .prominent: .black
-        case .destructive: DesignTokens.danger
+    private struct PillBody: View {
+        let kind: Kind
+        let configuration: Configuration
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .font(.islandLabel)
+                .foregroundStyle(foreground)
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(Capsule().fill(fill))
+                .contentShape(Capsule())
+                .scaleEffect(configuration.isPressed ? 0.96 : 1)
+                .onHover { isHovered = $0 }
+                .animation(DesignTokens.quick, value: isHovered)
+                .animation(DesignTokens.quick, value: configuration.isPressed)
         }
+
+        private var foreground: Color {
+            switch kind {
+            case .quiet: isHovered ? DesignTokens.textPrimary : DesignTokens.textSecondary
+            case .normal: DesignTokens.textPrimary
+            case .prominent: .black
+            case .destructive: DesignTokens.danger
+            }
+        }
+
+        private var fill: Color {
+            switch kind {
+            case .quiet: isHovered ? DesignTokens.surfaceStrong : .clear
+            case .normal, .destructive: isHovered ? DesignTokens.surfaceStrong : DesignTokens.surface
+            case .prominent: .white.opacity(isHovered ? 1 : 0.9)
+            }
+        }
+    }
+}
+
+/// A thin track with no resting thumb, the way media players draw one. It thickens and shows its thumb under
+/// the pointer, and a press anywhere on it scrubs. `onEditingChanged` brackets a drag, so a caller can show a
+/// draft while dragging and commit once on release. Keyboard and VoiceOver changes arrive with no bracket.
+struct SlimSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var onEditingChanged: (Bool) -> Void = { _ in }
+    @State private var isHovered = false
+    @State private var isDragging = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let span = range.upperBound - range.lowerBound
+        let fraction = span > 0 ? min(1, max(0, (value - range.lowerBound) / span)) : 0
+        let isActive = isEnabled && (isHovered || isDragging)
+        let thumb: CGFloat = 10
+
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(DesignTokens.surfaceStrong)
+                Capsule()
+                    .fill(isActive ? DesignTokens.textPrimary : DesignTokens.textSecondary)
+                    .frame(width: width * fraction)
+            }
+            .frame(height: isActive ? 5 : 3)
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .leading) {
+                Circle()
+                    .fill(.white)
+                    .frame(width: thumb, height: thumb)
+                    .offset(x: min(width - thumb, max(0, width * fraction - thumb / 2)))
+                    .opacity(isActive ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        if !isDragging {
+                            isDragging = true
+                            onEditingChanged(true)
+                        }
+                        value = range.lowerBound + span * min(1, max(0, drag.location.x / max(width, 1)))
+                    }
+                    .onEnded { _ in
+                        isDragging = false
+                        onEditingChanged(false)
+                    }
+            )
+        }
+        .frame(height: 16)
+        .opacity(isEnabled ? 1 : 0.4)
+        .onHover { isHovered = $0 }
+        .animation(DesignTokens.quick, value: isActive)
+        // Assistive technology and UI automation see an ordinary slider.
+        .accessibilityRepresentation { Slider(value: $value, in: range) }
     }
 }
 
@@ -61,29 +162,36 @@ struct StatusMessage: View {
     let symbol: String
     let title: String
     let message: String
-    var tint: Color = DesignTokens.textSecondary
+    var tint: Color = DesignTokens.textTertiary
     var showsProgress = false
     var primary: StatusAction?
     var secondary: StatusAction?
 
     var body: some View {
-        VStack(spacing: 8) {
-            if showsProgress {
-                ProgressView().controlSize(.small)
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(tint)
-                    .accessibilityHidden(true)
+        VStack(spacing: 0) {
+            Group {
+                if showsProgress {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(tint)
+                        .accessibilityHidden(true)
+                }
             }
+            .frame(height: 22)
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.islandTitle)
                 .foregroundStyle(DesignTokens.textPrimary)
+                .padding(.top, 8)
             Text(message)
-                .font(.system(size: 12))
+                .font(.islandFootnote)
                 .foregroundStyle(DesignTokens.textSecondary)
                 .multilineTextAlignment(.center)
+                .lineSpacing(1.5)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 300)
+                .padding(.top, 4)
             if primary != nil || secondary != nil {
                 HStack(spacing: 8) {
                     if let secondary {
@@ -97,10 +205,10 @@ struct StatusMessage: View {
                             .accessibilityIdentifier(primary.identifier)
                     }
                 }
-                .padding(.top, 4)
+                .padding(.top, 12)
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
     }
@@ -110,7 +218,7 @@ struct StatusMessage: View {
 struct PlaybackBars: View {
     let isAnimating: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static let restingHeights: [CGFloat] = [6, 11, 8, 4]
+    private static let restingHeights: [CGFloat] = [5, 10, 7, 4]
 
     var body: some View {
         let moves = isAnimating && !reduceMotion
@@ -120,7 +228,7 @@ struct PlaybackBars: View {
                 ForEach(0..<4, id: \.self) { index in
                     Capsule().frame(
                         width: 2.5,
-                        height: moves ? 4 + 9 * abs(sin(time * 3.1 + Double(index) * 1.3)) : Self.restingHeights[index]
+                        height: moves ? 4 + 8 * abs(sin(time * 3.1 + Double(index) * 1.3)) : Self.restingHeights[index]
                     )
                 }
             }
