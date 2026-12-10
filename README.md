@@ -20,7 +20,8 @@ Every state, including the empty and error ones, is in [docs/screenshots/](docs/
 - **Click** a tab, or the middle of the header, and it stays open with keyboard focus until you press Escape, click somewhere else, or click the middle of the header again. Clicking into the search field does the same.
 - In the Clipboard tab, a row's pin and delete buttons appear when the pointer or keyboard focus is on it. VoiceOver offers them as actions on the row.
 - Clicking a clipboard entry copies it back to the clipboard. Island never pastes for you.
-- It lives in the menu bar (no Dock icon): **Show Island**, **Hide Island**, **Settings…**, **Quit Island**.
+- It has no Dock icon. A menu bar icon offers **Show Island**, **Hide Island**, **Settings…** and **Quit Island**. You can turn the icon off in Settings; right-clicking the island then gives you Settings and Quit, and opening Island again from Spotlight or Finder brings back a hidden island.
+- Settings also has **Open Island at login**.
 
 ## Requirements
 
@@ -35,11 +36,14 @@ There are no third-party dependencies.
 Everything goes through one script:
 
 ```bash
+./frieren.sh setup                    # once: checks Xcode, creates .env.deploy
 ./frieren.sh run                      # build, then launch for real
 ./frieren.sh run --demo-data          # launch with fake data; touches neither your clipboard nor Spotify
 ./frieren.sh stop
 ./frieren.sh status
 ./frieren.sh logs                     # follow Island's messages in the system log
+./frieren.sh package                  # universal Release DMG in dist/, ad-hoc signed, for testing
+./frieren.sh release                  # signed, notarized DMG for customers (docs/release.md)
 ./frieren.sh help
 ```
 
@@ -84,9 +88,11 @@ What Island does with each setting:
 
 Before reading under Ask, Island uses the system's detection API to check that the clipboard holds text or a link, so copying an image or a file never triggers the alert.
 
+Copies that another app marks as private or temporary are never stored. Password managers such as 1Password, Bitwarden and KeePassXC mark passwords and one-time codes this way, following the [nspasteboard.org](http://nspasteboard.org) convention.
+
 Only plain text and `http`/`https` links are stored, in `~/Library/Application Support/Island/Clipboard.store`. Nothing leaves the Mac. Island keeps the newest 100 unpinned entries for 30 days; pinned entries stay until you unpin or delete them. Copies over 1 MB are skipped rather than truncated.
 
-Island doesn't try to detect passwords or other secrets, and makes no promise to. If you copy one while capture is on, it is stored like anything else. Use **Pause** before handling secrets, and **Clear** to wipe the history.
+Beyond those markers, Island doesn't try to recognise passwords or other secrets. A secret copied from an app that doesn't mark it is stored like anything else. Use **Pause** before handling secrets, and **Clear** to wipe the history.
 
 ### Spotify
 
@@ -101,7 +107,7 @@ The volume slider is Spotify's own volume, not the system volume.
 ## Testing
 
 ```bash
-./frieren.sh test unit      # 145 tests, about 15 seconds, nothing appears on screen
+./frieren.sh test unit      # 147 tests, about 15 seconds, nothing appears on screen
 ./frieren.sh test ui        # drives the real island with the mouse and keyboard
 ./frieren.sh test           # both
 ./frieren.sh screenshots    # render every state to artifacts/screenshots/
@@ -127,6 +133,7 @@ Without it, `xcodebuild` stops at a password prompt, or fails outright if the sc
 ## Project layout
 
 ```
+Config/                entitlements
 Island/
   App/                 lifecycle, menu-bar entry, composition root, launch arguments, demo data
   Windowing/           the panel, display geometry, placement maths, interaction state
@@ -137,6 +144,7 @@ Island/
 IslandTests/           unit tests and off-screen snapshot renders
 IslandUITests/         end-to-end UI tests
 frieren.sh             the one entrypoint
+docs/                  release runbook, privacy policy draft, screenshots
 ```
 
 Every platform integration sits behind a protocol, and `AppEnvironment` is the only place that picks an implementation:
@@ -158,7 +166,10 @@ Last verified 2026-12-09 on a 15-inch MacBook Air (notched, 1710 × 1107 points)
 | Check | Result |
 | --- | --- |
 | Clean build | Passes, no warnings from project code. |
-| Unit tests | 145 pass. |
+| Unit tests | 147 pass. |
+| Release build | Universal (Apple silicon and Intel), hardened runtime, Apple Events entitlement. Reads and controls the real Spotify. |
+| Notarized release | **Not run.** Needs an Apple Developer account; see docs/release.md. |
+| Open at login, menu bar icon off, right-click menu | **Built, not tried by hand.** |
 | Off-screen renders of all 19 states | Generated and reviewed by eye. |
 | Placement on the real notched display | Verified. Flush with the top, 33 pt tall (the real safe-area inset), centred on the notch at x = 855.5. The notch is half a point off the screen's centre, and Island follows the notch. |
 | Showing the island doesn't activate the app | Verified. The frontmost app was unchanged after launch. |
@@ -191,11 +202,11 @@ Last verified 2026-12-09 on a 15-inch MacBook Air (notched, 1710 × 1107 points)
 - **Each tab has its own height.** The spec's 420 × 300 became 420 wide with the header plus 276 pt for Clipboard and 150 pt for Spotify. The player needs less room than a list, and the island resizes between them.
 - **A floating capsule stays out of full-screen Spaces.** It would cover the full-screen app's own controls. Beside a notch the island sits in the menu-bar band, so it does follow you into full screen.
 - **Clear removes pinned entries too**, after a confirmation that says so. A clear that left things behind would be a poor privacy control.
-- **Not sandboxed, hardened runtime off, ad-hoc signed.** This is a personal build, not an App Store one. See the limitation below.
+- **Sold directly, not through the Mac App Store.** Not sandboxed: the sandbox forbids the `osascript` that Spotify control runs. Release builds use the hardened runtime and are notarized, which is what Gatekeeper requires outside the App Store.
 
 ## Known limitations
 
-- **Permissions may be asked again after a rebuild.** The app is ad-hoc signed, and macOS ties clipboard and Automation permission to the signature. Setting a development team in Xcode's Signing settings gives a stable identity.
+- **Permissions may be asked again after a rebuild.** Development builds are ad-hoc signed, and macOS ties clipboard and Automation permission to the signature. Releases signed with Developer ID keep their permissions across updates.
 - **Beside a notch the island covers part of the menu bar.** 64 pt each side while collapsed, and 420 pt in all while open. If your menus or status icons reach the notch, the ones nearest it sit under the island.
 - **Hovering near the notch opens the island.** The dwell is 50 ms, short enough to feel immediate. A pointer crossing at speed doesn't trigger it, but one moving slowly along the menu bar will. There's no setting to slow it down or turn hover off yet.
 - **One island, on the primary display.** There's no display picker.

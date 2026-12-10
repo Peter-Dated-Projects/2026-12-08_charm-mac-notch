@@ -13,11 +13,15 @@ RESULTS="build/results"
 LOGS="build/logs"
 SNAPSHOTS="artifacts/screenshots"
 UI_SCREENSHOTS="artifacts/ui-screenshots"
+RELEASE_DERIVED="build/Release"
+RELEASE_APP="$RELEASE_DERIVED/Build/Products/Release/Island.app"
+DIST="dist"
 
 usage() {
   cat <<'EOF'
 Usage: ./frieren.sh <command>
 
+  setup                 Check the toolchain and create .env.deploy from its template.
   build                 Build the app (Debug).
   run [app args...]     Build, then launch Island in the background. Restarts it if already running.
                         Examples:  ./frieren.sh run
@@ -32,7 +36,12 @@ Usage: ./frieren.sh <command>
                               Needs UI Automation permission; see README, "Testing".
   screenshots           Render every state to artifacts/screenshots/, and export the UI tests'
                         screenshots to artifacts/ui-screenshots/ if a UI test run exists.
-  clean                 Delete build/ and artifacts/.
+  package               Build a universal Release DMG in dist/, ad-hoc signed. For testing only: other Macs
+                        will refuse to open it.
+  release               Build, sign with Developer ID, notarize with Apple, staple, and write the DMG you
+                        can sell to dist/. Uploads the app to Apple's notary service. Needs .env.deploy;
+                        see docs/release.md.
+  clean                 Delete build/, artifacts/ and dist/.
   help                  Show this message.
 
 Demo and test launches use fake clipboard and Spotify services. Only a plain `run` uses the real ones.
@@ -168,13 +177,112 @@ cmd_screenshots() {
 }
 
 cmd_clean() {
-  rm -rf build artifacts
-  echo "Removed build/ and artifacts/."
+  rm -rf build artifacts "$DIST"
+  echo "Removed build/, artifacts/ and $DIST/."
+}
+
+cmd_setup() {
+  command -v xcodebuild >/dev/null || die "Xcode isn't installed. Install it from the App Store, then run this again."
+  local version
+  version="$(xcodebuild -version | awk 'NR==1 {print $2}')"
+  # Folder-synchronised groups in the project file need Xcode 16; the pasteboard APIs need the 15.4 SDK.
+  if [ "$(printf '%s\n16.3\n' "$version" | sort -V | head -1)" != "16.3" ]; then
+    die "Xcode $version is too old. Island needs Xcode 16.3 or newer."
+  fi
+  echo "Xcode $version: ok"
+  if [ ! -f .env.deploy ]; then
+    cp .env.deploy.example .env.deploy
+    chmod 600 .env.deploy
+    echo "Created .env.deploy. Fill it in before ./frieren.sh release; see docs/release.md."
+  else
+    echo ".env.deploy already exists: left as it is."
+  fi
+  echo "Next: ./frieren.sh run --demo-data"
+}
+
+# Builds a universal Release app into $RELEASE_APP. Extra arguments are build-setting overrides.
+build_release() {
+  mkdir -p "$LOGS"
+  # The commit count is the build number, so every release has a higher one than the last.
+  local build_number
+  build_number="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+  echo "Building Release (build $build_number)…"
+  if ! xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
+      -destination "generic/platform=macOS" -derivedDataPath "$RELEASE_DERIVED" \
+      CURRENT_PROJECT_VERSION="$build_number" "$@" build >"$LOGS/release.log" 2>&1; then
+    grep -E "error:|BUILD FAILED" "$LOGS/release.log" | sort -u >&2 || true
+    die "Release build failed. Full log: $LOGS/release.log"
+  fi
+  codesign --verify --strict --deep "$RELEASE_APP" || die "the built app's signature does not verify"
+  # Captured first: grep -q stops reading early, and under pipefail that fails the whole pipeline.
+  local signature entitlements
+  signature="$(codesign -d --verbose=2 "$RELEASE_APP" 2>&1)"
+  entitlements="$(codesign -d --entitlements - --xml "$RELEASE_APP" 2>/dev/null)"
+  # Notarization rejects an app without the hardened runtime, and Spotify control fails without its entitlement.
+  grep -q "flags=.*runtime" <<<"$signature" || die "the hardened runtime is not enabled"
+  grep -q "com.apple.security.automation.apple-events" <<<"$entitlements" \
+    || die "the Apple Events entitlement is missing, so Spotify control would fail"
+  RELEASE_ENTITLEMENTS="$entitlements"
+  echo "Architectures: $(lipo -archs "$RELEASE_APP/Contents/MacOS/Island")"
+}
+
+app_version() {
+  /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$RELEASE_APP/Contents/Info.plist"
+}
+
+# make_dmg <path>: a disk image with the app and a shortcut to Applications to drag it onto.
+make_dmg() {
+  local dmg="$1" staging
+  staging="$(mktemp -d)"
+  ditto "$RELEASE_APP" "$staging/Island.app"
+  ln -s /Applications "$staging/Applications"
+  mkdir -p "$DIST"
+  hdiutil create -quiet -volname "Island" -srcfolder "$staging" -ov -format UDZO "$dmg"
+  rm -rf "$staging"
+}
+
+cmd_package() {
+  build_release
+  local dmg="$DIST/Island-$(app_version)-unsigned.dmg"
+  make_dmg "$dmg"
+  echo "Wrote $dmg (ad-hoc signed: for testing on this Mac only)."
+}
+
+cmd_release() {
+  [ -f .env.deploy ] || die "no .env.deploy. Run ./frieren.sh setup, fill it in, see docs/release.md."
+  # shellcheck disable=SC1091
+  . ./.env.deploy
+  [ -n "${DEVELOPMENT_TEAM:-}" ] || die "DEVELOPMENT_TEAM is empty in .env.deploy"
+  [ -n "${NOTARY_PROFILE:-}" ] || die "NOTARY_PROFILE is empty in .env.deploy"
+  # A release must be rebuildable from a commit, so nothing uncommitted may go into it.
+  [ -z "$(git status --porcelain)" ] || die "there are uncommitted changes. Commit them first."
+  security find-identity -v -p codesigning | grep -q "Developer ID Application.*($DEVELOPMENT_TEAM)" \
+    || die "no 'Developer ID Application' certificate for team $DEVELOPMENT_TEAM in your keychain. See docs/release.md."
+
+  # No injected base entitlements: they include get-task-allow, a debugging permission notarization rejects.
+  build_release CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" \
+    DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" OTHER_CODE_SIGN_FLAGS=--timestamp CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO
+  if grep -q "get-task-allow" <<<"$RELEASE_ENTITLEMENTS"; then
+    die "the app still carries get-task-allow, which notarization rejects"
+  fi
+  local dmg="$DIST/Island-$(app_version).dmg"
+  make_dmg "$dmg"
+  codesign --sign "Developer ID Application" --timestamp "$dmg"
+
+  echo "Submitting to Apple's notary service. This usually takes a few minutes…"
+  xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait \
+    | tee "$LOGS/notarize.log"
+  grep -q "status: Accepted" "$LOGS/notarize.log" \
+    || die "notarization was not accepted. Run: xcrun notarytool log <submission id> --keychain-profile $NOTARY_PROFILE"
+  xcrun stapler staple "$dmg"
+  spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+  echo "Wrote $dmg: signed, notarized and stapled. Ready to distribute."
 }
 
 command="${1:-help}"
 [ "$#" -gt 0 ] && shift
 case "$command" in
+  setup) no_args "$@"; cmd_setup ;;
   build) no_args "$@"; cmd_build ;;
   run) cmd_run "$@" ;;
   stop) no_args "$@"; cmd_stop ;;
@@ -182,6 +290,8 @@ case "$command" in
   logs) no_args "$@"; cmd_logs ;;
   test) cmd_test "$@" ;;
   screenshots) no_args "$@"; cmd_screenshots ;;
+  package) no_args "$@"; cmd_package ;;
+  release) no_args "$@"; cmd_release ;;
   clean) no_args "$@"; cmd_clean ;;
   help | -h | --help) usage ;;
   *)

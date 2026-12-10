@@ -100,7 +100,14 @@ final class PollingClipboardMonitor: ClipboardMonitoring {
         // Where a read would prompt, check first that there is something worth prompting for.
         if behavior != .alwaysAllow, await !pasteboard.hasSupportedContent() { return }
 
-        guard let raw = await pasteboard.readString() else {
+        let raw: String
+        switch await pasteboard.read() {
+        case .text(let text):
+            raw = text
+        case .marked:
+            // A password or one-time code. Skipped like an image: not an error, nothing to tell the user.
+            return
+        case .unavailable:
             if behavior != .alwaysAllow { setState(.needsPermission) }
             return
         }

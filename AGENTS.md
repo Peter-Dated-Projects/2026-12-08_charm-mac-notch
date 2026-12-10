@@ -10,11 +10,14 @@ Use `./frieren.sh`. It is the only entrypoint; `scripts/` does not exist and sho
 
 | Command | What it does |
 | --- | --- |
+| `./frieren.sh setup` | Checks Xcode, creates `.env.deploy`. |
 | `./frieren.sh run [args]` | Build and launch. `--demo-data` uses fakes. |
 | `./frieren.sh stop` / `status` / `logs` | Manage the running app. |
-| `./frieren.sh test unit` | 145 tests, ~15 s, nothing on screen. Run this after every change. |
+| `./frieren.sh test unit` | 147 tests, ~15 s, nothing on screen. Run this after every change. |
 | `./frieren.sh test ui` | Drives the real pointer and keyboard. Needs UI automation enabled (README, "Testing"). |
 | `./frieren.sh screenshots` | Renders all 19 states to `artifacts/screenshots/`. Look at them after any view change. |
+| `./frieren.sh package` | Universal Release DMG in `dist/`, ad-hoc signed. Checks hardened runtime and entitlements. |
+| `./frieren.sh release` | **Uploads to Apple's notary service.** Developer ID signing and notarization; see `docs/release.md`. Never run it without being asked. |
 
 ## Where things are
 
@@ -22,6 +25,8 @@ Use `./frieren.sh`. It is the only entrypoint; `scripts/` does not exist and sho
 | --- | --- |
 | `Island/App/AppEnvironment.swift` | Composition root. The only place that chooses real or fake services, and the only place that connects the window layer to the features. |
 | `Island/App/LaunchConfiguration.swift` | Launch arguments. `--ui-testing` or `--demo-data` selects fakes everywhere. |
+| `Island/App/StatusItemController.swift`, `SettingsWindowController.swift` | The menu bar icon and the settings window, both plain AppKit. |
+| `Config/Island.entitlements` | The one entitlement: Apple Events, for Spotify under the hardened runtime. |
 | `Island/App/IslandRootView.swift` | The island's shell: header (two hit targets that double as tabs) and tab content. |
 | `Island/Windowing/IslandLayout.swift` | Pure placement maths for any display shape: the body's frame per state and tab, and which header area a point is over. |
 | `Island/Windowing/IslandState.swift` | Collapsed / peek / pinned state machine. Decides hover from the pointer's position. |
@@ -54,6 +59,9 @@ Use `./frieren.sh`. It is the only entrypoint; `scripts/` does not exist and sho
 - **Hover is decided from where the pointer is, not from events.** The panel's `NSTrackingArea` (`.activeAlways`, since Island is never the active app) only says "the pointer moved"; `IslandState.pointerMoved()` compares the position with the island's body and header areas. Never read `event.trackingArea` in `mouseMoved`: it raises an exception.
 - **A view at opacity 0 leaves the accessibility tree.** The clipboard rows' hover buttons do this, which is why the row carries Pin and Delete accessibility actions.
 - **Clipboard rows are one `ForEach`.** With one per section, a row moving between them kept its old accessibility value and action names.
+- **Don't bring back `MenuBarExtra(isInserted:)`.** Binding it put SwiftUI into an endless main-menu rebuild as soon as the island took keyboard focus. The menu bar icon is an `NSStatusItem` for that reason, and the app's only SwiftUI scene is an unused `Settings` with its commands removed.
+- **Password managers' copies are skipped by pasteboard type** (`PasteboardMarker`), checked before the text is read.
+- **Closed source.** `LICENSE` is a proprietary notice; never add code under a licence that requires publishing source.
 - **Check accessibility without a pointer.** `AXUIElementCreateApplication` on the running demo app reads the tree and can press any element, even with the screen locked.
 - **Behind the lock screen, window bounds look wrong.** macOS scales everything to about 90%, and `CGWindowList` reports the scaled bounds. Trust the `reposition:` line in `./frieren.sh logs` instead.
 - **Unit tests run inside the app.** `LaunchConfiguration.isRunningUnitTests` makes the host build nothing, so tests construct their own `AppEnvironment`.

@@ -362,6 +362,8 @@ final class SpotifyTests: XCTestCase {
 
         fake.error = nil
         await store.retry()
+        // Polling resumes too, and only the newest reply is kept, so the answer may come from the next poll.
+        await TestSupport.waitUntil { store.status == .ready(fake.playbackState) }
         XCTAssertEqual(store.status, .ready(fake.playbackState), "an explicit retry resumes")
     }
 

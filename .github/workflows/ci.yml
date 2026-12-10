@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A newer push to the same branch cancels the run still going: macOS minutes are the expensive ones.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # Needs Xcode 16.3 or newer. Change the label if GitHub retires this image.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+      - run: xcodebuild -version
+      # UI tests need a logged-in desktop with Automation Mode, which hosted runners don't promise.
+      - run: ./frieren.sh test unit
+      - run: ./frieren.sh package
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: build/logs/

@@ -7,6 +7,14 @@ final class Preferences {
         static let captureMode = "clipboard.captureMode"
         static let lastTab = "island.lastTab"
         static let topInset = "island.topInset"
+        static let showsMenuBarIcon = "app.showsMenuBarIcon"
+    }
+
+    /// Demo and test launches get a throwaway store, so they never see or change the user's real settings.
+    static let demoSuiteName = "app.charm.Island.demo"
+
+    static func defaults(for configuration: LaunchConfiguration) -> UserDefaults {
+        configuration.usesFakeServices ? (UserDefaults(suiteName: demoSuiteName) ?? .standard) : .standard
     }
 
     static let defaultTopInset = 6.0
@@ -16,7 +24,7 @@ final class Preferences {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        defaults.register(defaults: [Key.topInset: Self.defaultTopInset])
+        defaults.register(defaults: [Key.topInset: Self.defaultTopInset, Key.showsMenuBarIcon: true])
     }
 
     /// Capture is opt-in, so an unset value means off.
@@ -28,6 +36,11 @@ final class Preferences {
     var lastTab: IslandTab {
         get { defaults.string(forKey: Key.lastTab).flatMap(IslandTab.init(rawValue:)) ?? .clipboard }
         set { defaults.set(newValue.rawValue, forKey: Key.lastTab) }
+    }
+
+    var showsMenuBarIcon: Bool {
+        get { defaults.bool(forKey: Key.showsMenuBarIcon) }
+        set { defaults.set(newValue, forKey: Key.showsMenuBarIcon) }
     }
 
     /// Gap below the menu bar for a floating capsule, in points.

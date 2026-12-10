@@ -21,20 +21,21 @@ final class AppEnvironment {
     let clipboard: ClipboardStore
     let spotify: SpotifyStore
     let panelController: IslandPanelController
+    let settingsWindow: SettingsWindowController
+    let statusItem: StatusItemController
 
     init(configuration: LaunchConfiguration) throws {
         self.configuration = configuration
         let usesFakes = configuration.usesFakeServices
 
         // Preferences
+        let defaults = Preferences.defaults(for: configuration)
         if usesFakes {
-            let suiteName = "app.charm.Island.demo"
-            let defaults = UserDefaults(suiteName: suiteName) ?? .standard
-            defaults.removePersistentDomain(forName: suiteName)
-            preferences = Preferences(defaults: defaults)
+            defaults.removePersistentDomain(forName: Preferences.demoSuiteName)
+        }
+        preferences = Preferences(defaults: defaults)
+        if usesFakes {
             preferences.captureMode = Self.captureMode(for: configuration.demoClipboard)
-        } else {
-            preferences = Preferences()
         }
         let preferences = self.preferences
 
@@ -74,11 +75,13 @@ final class AppEnvironment {
         let metrics = { IslandMetrics(topInset: preferences.topInset) }
         let geometry = displayProvider.currentGeometry() ?? DisplayProfile.notchless.geometry
         state = IslandState(selectedTab: preferences.lastTab, placement: .compute(for: geometry, metrics: metrics()))
+        let settingsWindow = SettingsWindowController()
+        self.settingsWindow = settingsWindow
         panelController = IslandPanelController(
             state: state,
             displayProvider: displayProvider,
             metrics: metrics,
-            rootView: AnyView(IslandRootView(state: state, clipboard: clipboard, spotify: spotify))
+            rootView: AnyView(IslandRootView(state: state, clipboard: clipboard, spotify: spotify, openSettings: settingsWindow.show))
         )
 
         state.expansionDidChange = { [panelController, spotify] expanded in
@@ -87,6 +90,13 @@ final class AppEnvironment {
         }
         state.pinnedDidChange = { [panelController] in panelController.pinnedChanged($0) }
         state.selectedTabDidChange = { preferences.lastTab = $0 }
+        statusItem = StatusItemController(
+            preferences: preferences,
+            showIsland: { [panelController] in panelController.show() },
+            hideIsland: { [panelController] in panelController.hide() },
+            openSettings: settingsWindow.show
+        )
+        settingsWindow.content = { [unowned self] in AnyView(SettingsView(environment: self)) }
     }
 
     /// Loads stored and demo data. Separate from `start()` so tests can await a fully prepared environment.
@@ -103,6 +113,7 @@ final class AppEnvironment {
 
     /// Shows the island and starts background work. Called once, after launch.
     func start() {
+        statusItem.update()
         panelController.show()
         spotify.startPolling()
         Task { await prepare() }

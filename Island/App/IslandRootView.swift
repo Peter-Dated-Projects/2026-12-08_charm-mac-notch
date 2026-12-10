@@ -8,6 +8,8 @@ struct IslandRootView: View {
     let state: IslandState
     let clipboard: ClipboardStore
     let spotify: SpotifyStore
+    /// Shown in the island's right-click menu, which is the way in when the menu bar icon is turned off.
+    var openSettings: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -59,6 +61,11 @@ struct IslandRootView: View {
                 )
             )
             .background(IslandBackground(style: placement.style, radius: radius, expanded: expanded))
+            .contextMenu {
+                Button("Settings…", action: openSettings)
+                Divider()
+                Button("Quit Island") { NSApp.terminate(nil) }
+            }
             .animation(motion, value: expanded)
             .animation(motion, value: tab)
         }
