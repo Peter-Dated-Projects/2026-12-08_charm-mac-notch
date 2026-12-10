@@ -1,12 +1,51 @@
 import AppKit
 import Observation
 
+/// The island's modules, in the order the header shows them.
 enum IslandTab: String, CaseIterable, Identifiable {
     case clipboard
+    case timer
     case spotify
 
     var id: Self { self }
-    var title: String { self == .clipboard ? "Clipboard" : "Spotify" }
+
+    var title: String {
+        switch self {
+        case .clipboard: "Clipboard"
+        case .timer: "Timer"
+        case .spotify: "Spotify"
+        }
+    }
+}
+
+/// Where each module sits in the header: split around the neutral middle, the first half on the left.
+///
+/// Each side lists its modules from the island's outer edge inward. That is how the header lays them out and how
+/// a pointer position is matched to one, so an icon never moves when modules are added on the other side.
+struct ModuleArrangement: Equatable {
+    let leading: [IslandTab]
+    let trailing: [IslandTab]
+
+    init(_ modules: [IslandTab] = IslandTab.allCases) {
+        let leadingCount = (modules.count + 1) / 2
+        leading = Array(modules.prefix(leadingCount))
+        trailing = Array(modules.dropFirst(leadingCount).reversed())
+    }
+
+    func modules(on side: HeaderSide) -> [IslandTab] {
+        side == .leading ? leading : trailing
+    }
+
+    /// The module in a header slot, counted from the outer edge, or nil past the last one.
+    func module(on side: HeaderSide, slot: Int) -> IslandTab? {
+        let modules = modules(on: side)
+        return modules.indices.contains(slot) ? modules[slot] : nil
+    }
+
+    /// Collapsed, each side shows only its outermost module, unless a live activity (a running timer) fills both.
+    func collapsed(on side: HeaderSide, live: IslandTab?) -> IslandTab? {
+        live ?? modules(on: side).first
+    }
 }
 
 /// The island's interaction state: collapsed or expanded, pinned or just peeking, and which tab is selected.
@@ -25,6 +64,10 @@ final class IslandState {
     /// The last-used tab. Kept while collapsed so the neutral area reopens where the user left off.
     private(set) var selectedTab: IslandTab
     var placement: IslandPlacement
+    var modules = ModuleArrangement()
+    /// True while content is editing something Escape should end first, such as a selected timer segment.
+    /// Escape then goes to the content, and only the next one closes the island.
+    @ObservationIgnored var contentTakesEscape = false
 
     @ObservationIgnored var expansionDidChange: ((Bool) -> Void)?
     @ObservationIgnored var pinnedDidChange: ((Bool) -> Void)?
@@ -37,6 +80,9 @@ final class IslandState {
     @ObservationIgnored var hoverCloseDelay: Duration = .milliseconds(120)
     /// Where the pointer is, in screen coordinates. Injected so tests need no real pointer.
     @ObservationIgnored var pointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
+    /// The module with something going on that the collapsed island shows across both sides, if any.
+    /// Opening the island without aiming at a module goes there.
+    @ObservationIgnored var liveModule: () -> IslandTab? = { nil }
 
     /// What the pointer's position is about to cause, once its delay has passed.
     private enum HoverIntent: Equatable {
@@ -49,6 +95,8 @@ final class IslandState {
     @ObservationIgnored private var hoverTask: Task<Void, Never>?
     /// Set when the user dismisses the island with the pointer still on it, so it does not instantly re-peek.
     @ObservationIgnored private var ignoresHoverUntilExit = false
+    /// Set while a presented island waits for the user: the pointer leaving cannot close what it never reached.
+    @ObservationIgnored private var holdsUntilPointerArrives = false
 
     init(selectedTab: IslandTab = .clipboard, placement: IslandPlacement) {
         self.selectedTab = selectedTab
@@ -78,9 +126,19 @@ final class IslandState {
             collapse()
         } else {
             cancelHover()
+            if let live = liveModule() { select(live) }
             setExpanded(true)
             setPinned(true)
         }
+    }
+
+    /// Something needs the user's attention, such as a finished timer: opens on `tab` without taking keyboard
+    /// focus. It stays until a click outside, or until the pointer has been over it and left, like a peek.
+    func present(_ tab: IslandTab) {
+        cancelHover()
+        select(tab)
+        holdsUntilPointerArrives = true
+        setExpanded(true)
     }
 
     /// Escape, a click outside, or Hide Island.
@@ -106,6 +164,7 @@ final class IslandState {
     func pointerMoved() {
         let point = pointerLocation()
         if !isExpanded, !placement.collapsed.contains(point) { ignoresHoverUntilExit = false }
+        if isExpanded, currentBody.contains(point) { holdsUntilPointerArrives = false }
 
         let wanted = hoverIntent(at: point)
         guard wanted != pendingHover else { return }
@@ -129,16 +188,29 @@ final class IslandState {
         }
         // A pinned island is driven by clicks alone.
         guard !isPinned else { return nil }
-        guard body.contains(point) else { return .close }
-        if let tab = placement.headerTab(at: point, in: body), tab != selectedTab { return .show(tab) }
+        guard body.contains(point) else { return holdsUntilPointerArrives ? nil : .close }
+        if let slot = placement.headerSlot(at: point, in: body),
+           let tab = modules.module(on: slot.side, slot: slot.index),
+           tab != selectedTab {
+            return .show(tab)
+        }
         return nil
+    }
+
+    /// Which module a peek opens on: the one shown on the side the pointer rests on, else the live one, else the
+    /// last-used one.
+    private func openingTab(at point: CGPoint) -> IslandTab {
+        let live = liveModule()
+        if let side = placement.headerSide(at: point, in: currentBody), let tab = modules.collapsed(on: side, live: live) {
+            return tab
+        }
+        return live ?? selectedTab
     }
 
     private func perform(_ intent: HoverIntent) {
         switch intent {
         case .open:
-            // The peek shows the side the pointer came to rest on; over the middle, the last-used tab.
-            if let tab = placement.headerTab(at: pointerLocation(), in: currentBody) { select(tab) }
+            select(openingTab(at: pointerLocation()))
             setExpanded(true)
         case .show(let tab):
             select(tab)
@@ -168,6 +240,7 @@ final class IslandState {
     }
 
     private func setExpanded(_ expanded: Bool) {
+        if !expanded { holdsUntilPointerArrives = false }
         guard expanded != isExpanded else { return }
         isExpanded = expanded
         expansionDidChange?(expanded)

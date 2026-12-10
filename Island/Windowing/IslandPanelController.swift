@@ -226,6 +226,7 @@ final class IslandPanelController {
             let windowNumber = event.windowNumber
             let swallow = MainActor.assumeIsolated {
                 guard let self, self.state.isExpanded else { return false }
+                if isKeyDown, self.state.contentTakesEscape { return false }
                 let isInPanel = windowNumber == self.panel?.windowNumber
                 guard isKeyDown == isInPanel else { return false }
                 self.state.collapse()

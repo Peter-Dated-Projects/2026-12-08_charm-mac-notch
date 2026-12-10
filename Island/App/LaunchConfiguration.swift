@@ -27,6 +27,16 @@ enum DemoSpotifyScenario: String, CaseIterable {
     case error
 }
 
+/// Which timer state demo and UI-test launches start in. Set with `--demo-timer=<value>`.
+enum DemoTimerScenario: String, CaseIterable {
+    case idle
+    /// 13:12 left of 15 minutes.
+    case running
+    case paused
+    /// Reaches zero just after launch, so the island opens on it as it would for real.
+    case finished
+}
+
 /// Launch-time switches, parsed once. Everything downstream receives this value rather than reading the process.
 ///
 /// - `--ui-testing`: fake services, in-memory storage, throwaway preferences. Starts empty.
@@ -38,6 +48,7 @@ struct LaunchConfiguration: Equatable {
     var simulatedDisplay: DisplayProfile?
     var demoClipboard: DemoClipboardScenario = .onboarding
     var demoSpotify: DemoSpotifyScenario = .notRunning
+    var demoTimer: DemoTimerScenario = .idle
     /// True inside the unit-test host. The app then builds nothing, so tests construct what they need.
     var isRunningUnitTests = false
 
@@ -53,6 +64,7 @@ struct LaunchConfiguration: Equatable {
             ?? (useDemoData ? .populated : .onboarding)
         demoSpotify = Self.value(of: "--demo-spotify", in: arguments).flatMap(DemoSpotifyScenario.init(rawValue:))
             ?? (useDemoData ? .playing : .notRunning)
+        demoTimer = Self.value(of: "--demo-timer", in: arguments).flatMap(DemoTimerScenario.init(rawValue:)) ?? .idle
         isRunningUnitTests = environment["XCTestConfigurationFilePath"] != nil
     }
 

@@ -25,6 +25,8 @@ enum DesignTokens {
     static let accent = Color(red: 0.118, green: 0.843, blue: 0.376)
     static let warning = Color(red: 1.0, green: 0.72, blue: 0.25)
     static let danger = Color(red: 1.0, green: 0.45, blue: 0.42)
+    /// A running timer: its ring, countdown and progress stroke. Nothing else is orange.
+    static let timer = Color(red: 1.0, green: 0.624, blue: 0.039)
 
     // MARK: Geometry
 
@@ -37,6 +39,9 @@ enum DesignTokens {
     static let expandedRadius: CGFloat = 24
     /// How far the notch-style shape flares outward where it meets the top edge of the screen.
     static let notchFlare: CGFloat = 8
+    /// The header's module buttons: each slot is this wide, and the first starts this far in from the island's edge.
+    static let headerSlotWidth: CGFloat = 32
+    static let headerSlotInset: CGFloat = 12
     /// Transparent margin around the island so its shadow is not clipped by the window.
     static let shadowPadding: CGFloat = 28
 
@@ -50,8 +55,10 @@ enum DesignTokens {
     static let quick = Animation.easeOut(duration: 0.12)
 }
 
-/// The type scale. Six steps; nothing in the island sets a size outside it.
+/// The type scale. Seven steps; nothing in the island sets a size outside it.
 extension Font {
+    /// The timer's countdown. Its digits are monospaced, so the line holds still as it counts.
+    static let islandDisplay = Font.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit()
     /// Track titles and state headlines.
     static let islandTitle = Font.system(size: 15, weight: .semibold)
     /// Clipboard entries, the search field, artist names.

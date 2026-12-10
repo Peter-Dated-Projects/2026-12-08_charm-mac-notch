@@ -1,6 +1,6 @@
 # Island
 
-A small native macOS utility that puts a Dynamic Island-style control surface at the top of your screen. It does two things: keeps a clipboard history, and controls the Spotify desktop app.
+A small native macOS utility that puts a Dynamic Island-style control surface at the top of your screen. It holds three modules: a clipboard history, a timer, and controls for the Spotify desktop app.
 
 On a Mac with a notch it fuses with the notch. On any other display it floats as a capsule under the menu bar.
 
@@ -12,14 +12,22 @@ On a Mac with a notch it fuses with the notch. On any other display it floats as
 | --- | --- |
 | ![Clipboard tab](docs/screenshots/clipboard-notchless.png) | ![Spotify tab](docs/screenshots/spotify-notchless.png) |
 
+| Timer, running | Timer, collapsed beside a notch |
+| --- | --- |
+| ![Timer running](docs/screenshots/timer-running-notchless.png) | ![Collapsed timer](docs/screenshots/collapsed-timer-notched.png) |
+
 Every state, including the empty and error ones, is in [docs/screenshots/](docs/screenshots/).
 
 ## How it behaves
 
-- **Hover** over the island and it opens as a peek, on the side you hovered (Clipboard on the left, Spotify on the right). Slide to the other side and the peek follows. Move away and it closes. A peek never takes keyboard focus, so drifting over it while you type costs you nothing.
-- **Click** a tab, or the middle of the header, and it stays open with keyboard focus until you press Escape, click somewhere else, or click the middle of the header again. Clicking into the search field does the same.
+- **The header is the module dock.** Open, it shows an icon for every module, split around the notch: Clipboard and Timer on the left, Spotify on the right. The selected one is filled. Closed, each side shows only its outermost module (Clipboard left, Spotify right), so the closed island stays as quiet as before. With more modules the halves just grow; beside a notch there's room for three a side.
+- **A running timer is a live activity.** It takes over both sides of the closed island: an orange ring on the left and the countdown on the right. Hovering or clicking anywhere on it opens the timer.
+- **Hover** over the island and it opens as a peek, on the module you hovered. Rest on another module's icon and the peek follows. Move away and it closes. A peek never takes keyboard focus, so drifting over it while you type costs you nothing.
+- **Click** a module, or the middle of the header, and it stays open with keyboard focus until you press Escape, click somewhere else, or click the middle of the header again. Clicking into the search field does the same.
 - In the Clipboard tab, a row's pin and delete buttons appear when the pointer or keyboard focus is on it. VoiceOver offers them as actions on the row.
 - Clicking a clipboard entry copies it back to the clipboard. Island never pastes for you.
+- **Timer.** Set it with the presets, the − and + buttons (a minute each), or by editing the hours and minutes. Click a segment to select it; its digits turn orange. Type digits (they move from hours to minutes on their own), use the arrow keys, or scroll over a segment without clicking. Return starts; Escape or a click on empty space deselects, and a second Escape closes the island. While it runs you get pause, cancel, the time it will ring, and an orange stroke around the island's edge that empties as time runs out. Timers go up to 23 h 59 min.
+- When a timer finishes, the island opens on it by itself, without taking keyboard focus, and plays the system's Glass sound once. It stays open until you click anywhere, press Dismiss, or move onto it and away.
 - It has no Dock icon. A menu bar icon offers **Show Island**, **Hide Island**, **Settings…** and **Quit Island**. You can turn the icon off in Settings; right-clicking the island then gives you Settings and Quit, and opening Island again from Spotlight or Finder brings back a hidden island.
 - Settings also has **Open Island at login**.
 
@@ -65,6 +73,7 @@ Launch it with `./frieren.sh run` or from Finder, not by running the binary from
 | `--simulate-display=notchless\|notched\|external` | Lay out for a fixed display shape instead of the real one. |
 | `--demo-clipboard=populated\|empty\|onboarding\|paused\|needs-permission\|denied` | Start the Clipboard tab in a given state. |
 | `--demo-spotify=playing\|paused\|stopped\|not-running\|not-installed\|denied\|error` | Start the Spotify tab in a given state. |
+| `--demo-timer=idle\|running\|paused\|finished` | Start the timer in a given state. `running` is 13:12 left of 15 minutes; `finished` rings just after launch. |
 
 Either of the first two swaps every platform adapter for a fake. Only a plain launch uses the real clipboard and the real Spotify.
 
@@ -107,7 +116,7 @@ The volume slider is Spotify's own volume, not the system volume.
 ## Testing
 
 ```bash
-./frieren.sh test unit      # 147 tests, about 15 seconds, nothing appears on screen
+./frieren.sh test unit      # 172 tests, about 15 seconds, nothing appears on screen
 ./frieren.sh test ui        # drives the real island with the mouse and keyboard
 ./frieren.sh test           # both
 ./frieren.sh screenshots    # render every state to artifacts/screenshots/
@@ -127,7 +136,7 @@ Without it, `xcodebuild` stops at a password prompt, or fails outright if the sc
 
 ### Screenshots
 
-- `./frieren.sh screenshots` renders the real views off screen: 19 images covering the collapsed island on each display profile, both tabs, and every empty and error state. The checked-in copies are in `docs/screenshots/`.
+- `./frieren.sh screenshots` renders the real views off screen: 26 images covering the collapsed island on each display profile, every module, the timer in each state, and every empty and error state. The checked-in copies are in `docs/screenshots/`.
 - The UI tests attach their own screenshots to the test results. After a UI run, the same command exports them to `artifacts/ui-screenshots/`.
 
 ## Project layout
@@ -166,11 +175,13 @@ Last verified 2026-12-09 on a 15-inch MacBook Air (notched, 1710 × 1107 points)
 | Check | Result |
 | --- | --- |
 | Clean build | Passes, no warnings from project code. |
-| Unit tests | 147 pass. |
+| Unit tests | 172 pass. |
+| Timer and module dock in the running app | Verified through the accessibility tree and key presses sent only to Island's own process, never the app in front: the dock, presets, typing into the hours and minutes, arrows, Return, Escape to deselect then close, pause, resume, cancel, the live activity when closed, a finished timer opening the island and staying open while the pointer moves elsewhere, and Dismiss. A 23:59:59 countdown clears the real notch. About 5% CPU with a 25-minute timer open. |
+| **Scrolling over a timer segment** | **Built, not tried.** It needs a real scroll wheel or trackpad. |
 | Release build | Universal (Apple silicon and Intel), hardened runtime, Apple Events entitlement. Reads and controls the real Spotify. |
 | Notarized release | **Not run.** Needs an Apple Developer account; see docs/release.md. |
 | Open at login, menu bar icon off, right-click menu | **Built, not tried by hand.** |
-| Off-screen renders of all 19 states | Generated and reviewed by eye. |
+| Off-screen renders of all 26 states | Generated and reviewed by eye. |
 | Placement on the real notched display | Verified. Flush with the top, 33 pt tall (the real safe-area inset), centred on the notch at x = 855.5. The notch is half a point off the screen's centre, and Island follows the notch. |
 | Showing the island doesn't activate the app | Verified. The frontmost app was unchanged after launch. |
 | Real Spotify adapter: status read | Verified against the running app. Units confirmed: position in seconds, duration in milliseconds. |
@@ -199,7 +210,7 @@ Last verified 2026-12-09 on a 15-inch MacBook Air (notched, 1710 × 1107 points)
 
 - **Hover expands.** The spec said hover should only highlight. Changed at Peter's request on 2026-12-08. Hover opens a peek that takes no keyboard focus; a click pins.
 - **Size beside a notch comes from the notch.** The spec's 280 × 44 is used for the floating capsule. Beside a notch the island is the notch's width plus 64 pt each side, and the notch's height.
-- **Each tab has its own height.** The spec's 420 × 300 became 420 wide with the header plus 276 pt for Clipboard and 150 pt for Spotify. The player needs less room than a list, and the island resizes between them.
+- **Each tab has its own height.** The spec's 420 × 300 became 420 wide with the header plus 276 pt for Clipboard, 112 pt for the timer and 150 pt for Spotify. The player needs less room than a list, and the island resizes between them.
 - **A floating capsule stays out of full-screen Spaces.** It would cover the full-screen app's own controls. Beside a notch the island sits in the menu-bar band, so it does follow you into full screen.
 - **Clear removes pinned entries too**, after a confirmation that says so. A clear that left things behind would be a poor privacy control.
 - **Sold directly, not through the Mac App Store.** Not sandboxed: the sandbox forbids the `osascript` that Spotify control runs. Release builds use the hardened runtime and are notarized, which is what Gatekeeper requires outside the App Store.
@@ -210,6 +221,8 @@ Last verified 2026-12-09 on a 15-inch MacBook Air (notched, 1710 × 1107 points)
 - **Beside a notch the island covers part of the menu bar.** 64 pt each side while collapsed, and 420 pt in all while open. If your menus or status icons reach the notch, the ones nearest it sit under the island.
 - **Hovering near the notch opens the island.** The dwell is 50 ms, short enough to feel immediate. A pointer crossing at speed doesn't trigger it, but one moving slowly along the menu bar will. There's no setting to slow it down or turn hover off yet.
 - **One island, on the primary display.** There's no display picker.
+- **Modules can't be hidden or reordered yet.** All three are always in the dock.
+- **A timer doesn't survive quitting Island.** It lives in memory; the length you last set is remembered.
 - **Spotify volume 99 isn't reachable.** Spotify stores one less than it's told for 1–99, so Island asks for one more. That makes every other value exact and turns 99 into 100.
 - **Spotify Connect.** When playback is on another device, the desktop app may report incomplete metadata. Island shows what it's given and never fills in gaps.
 - **Simulated display profiles test the layout maths only.** They aren't proof of behaviour on hardware that wasn't tested: an external monitor, or a notchless Mac.

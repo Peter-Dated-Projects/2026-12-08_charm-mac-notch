@@ -20,6 +20,7 @@ final class AppEnvironment {
     let state: IslandState
     let clipboard: ClipboardStore
     let spotify: SpotifyStore
+    let timer: TimerStore
     let panelController: IslandPanelController
     let settingsWindow: SettingsWindowController
     let statusItem: StatusItemController
@@ -71,6 +72,9 @@ final class AppEnvironment {
         spotifyController = usesFakes ? FakeSpotifyController(scenario: configuration.demoSpotify) : AppleScriptSpotifyController()
         spotify = SpotifyStore(controller: spotifyController)
 
+        // Timer
+        timer = TimerStore(preferences: preferences)
+
         // Window
         let metrics = { IslandMetrics(topInset: preferences.topInset) }
         let geometry = displayProvider.currentGeometry() ?? DisplayProfile.notchless.geometry
@@ -81,7 +85,7 @@ final class AppEnvironment {
             state: state,
             displayProvider: displayProvider,
             metrics: metrics,
-            rootView: AnyView(IslandRootView(state: state, clipboard: clipboard, spotify: spotify, openSettings: settingsWindow.show))
+            rootView: AnyView(IslandRootView(state: state, clipboard: clipboard, spotify: spotify, timer: timer, openSettings: settingsWindow.show))
         )
 
         state.expansionDidChange = { [panelController, spotify] expanded in
@@ -90,6 +94,12 @@ final class AppEnvironment {
         }
         state.pinnedDidChange = { [panelController] in panelController.pinnedChanged($0) }
         state.selectedTabDidChange = { preferences.lastTab = $0 }
+        state.liveModule = { [timer] in timer.isActive ? .timer : nil }
+        // A finished timer opens the island on itself, without taking keyboard focus, and rings once.
+        timer.onFinish = { [state, isUITesting = configuration.isUITesting] in
+            state.present(.timer)
+            if !isUITesting { NSSound(named: "Glass")?.play() }
+        }
         statusItem = StatusItemController(
             preferences: preferences,
             showIsland: { [panelController] in panelController.show() },
@@ -105,6 +115,7 @@ final class AppEnvironment {
             try? await DemoData.seedClipboard(into: clipboardRepository, now: .now)
         }
         await clipboard.start()
+        if configuration.usesFakeServices { Self.seedTimer(timer, configuration.demoTimer) }
         if configuration.demoClipboard == .needsPermission, let fake = pasteboard as? FakePasteboard {
             // Something is copied and the alert is declined, which is how this state is reached for real.
             fake.simulateCopy("copied while the paste alert was declined")
@@ -117,6 +128,17 @@ final class AppEnvironment {
         panelController.show()
         spotify.startPolling()
         Task { await prepare() }
+    }
+
+    private static func seedTimer(_ timer: TimerStore, _ scenario: DemoTimerScenario) {
+        switch scenario {
+        case .idle: break
+        case .running: timer.start(duration: 15 * 60, remaining: 13 * 60 + 12)
+        case .paused:
+            timer.start(duration: 15 * 60, remaining: 13 * 60 + 12)
+            timer.pause()
+        case .finished: timer.start(duration: 15 * 60, remaining: 0)
+        }
     }
 
     private static func captureMode(for scenario: DemoClipboardScenario) -> CaptureMode {

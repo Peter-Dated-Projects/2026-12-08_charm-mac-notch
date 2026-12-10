@@ -133,6 +133,39 @@ final class IslandUITests: XCTestCase {
         XCTAssertTrue(element("spotify.playpause").waitForExistence(timeout: 5), "reopens on the last-used tab")
     }
 
+    // MARK: Timer
+
+    func testTimerStartsPausesAndShowsAsALiveActivity() {
+        launchDemo()
+        element("island.neutral").click()
+        element("island.timer").click()
+        element("timer.preset.10").click()
+        element("timer.start").click()
+        XCTAssertTrue(element("timer.pause").waitForExistence(timeout: 5))
+        attachScreenshot("timer-running")
+
+        element("timer.pause").click()
+        XCTAssertTrue(element("timer.resume").waitForExistence(timeout: 5))
+        element("timer.resume").click()
+
+        element("island.neutral").click()
+        assertExpanded(false)
+        XCTAssertTrue(element("island.timer.remaining").waitForExistence(timeout: 5), "a running timer fills the collapsed island")
+        XCTAssertFalse(element("island.spotify").exists)
+
+        element("island.timer.remaining").click()
+        element("timer.cancel").click()
+        XCTAssertTrue(element("timer.start").waitForExistence(timeout: 5))
+    }
+
+    func testAFinishedTimerOpensTheIsland() {
+        launchDemo("--demo-timer=finished")
+        assertExpanded(true, "a finished timer opens the island on itself")
+        element("timer.dismiss").click()
+        assertExpanded(false, "dismissing closes it")
+        XCTAssertTrue(element("island.spotify").waitForExistence(timeout: 5), "the usual modules come back")
+    }
+
     // MARK: Dismissal
 
     func testEscapeCollapses() {

@@ -150,19 +150,55 @@ final class WindowingTests: XCTestCase {
         XCTAssertEqual(placement.expanded, placement.expanded(.clipboard), "the envelope is the tallest tab")
     }
 
-    func testHeaderAreasMapToTabsAroundTheNeutralMiddle() throws {
+    func testHeaderSidesSitEitherSideOfTheNeutralMiddle() throws {
         for profile in [DisplayProfile.notched, .notchless] {
             let placement = IslandPlacement.compute(for: profile.geometry, metrics: metrics)
             for body in [placement.collapsed, placement.expanded(.clipboard)] {
                 let headerY = body.maxY - placement.collapsed.height / 2
-                XCTAssertEqual(placement.headerTab(at: CGPoint(x: body.minX + 10, y: headerY), in: body), .clipboard, "\(profile)")
-                XCTAssertEqual(placement.headerTab(at: CGPoint(x: body.maxX - 10, y: headerY), in: body), .spotify, "\(profile)")
-                XCTAssertNil(placement.headerTab(at: CGPoint(x: body.midX, y: headerY), in: body), "the middle belongs to neither tab")
-                XCTAssertNil(placement.headerTab(at: CGPoint(x: body.minX - 5, y: headerY), in: body), "outside the island")
+                XCTAssertEqual(placement.headerSide(at: CGPoint(x: body.minX + 10, y: headerY), in: body), .leading, "\(profile)")
+                XCTAssertEqual(placement.headerSide(at: CGPoint(x: body.maxX - 10, y: headerY), in: body), .trailing, "\(profile)")
+                XCTAssertNil(placement.headerSide(at: CGPoint(x: body.midX, y: headerY), in: body), "the middle belongs to neither side")
+                XCTAssertNil(placement.headerSide(at: CGPoint(x: body.minX - 5, y: headerY), in: body), "outside the island")
             }
             let expanded = placement.expanded(.clipboard)
-            XCTAssertNil(placement.headerTab(at: CGPoint(x: expanded.minX + 10, y: expanded.minY + 10), in: expanded), "content is not a tab")
+            XCTAssertNil(placement.headerSide(at: CGPoint(x: expanded.minX + 10, y: expanded.minY + 10), in: expanded), "content is not header")
         }
+    }
+
+    func testHeaderSlotsCountInFromTheOuterEdge() throws {
+        let placement = IslandPlacement.compute(for: DisplayProfile.notched.geometry, metrics: metrics)
+        let body = placement.expanded(.clipboard)
+        let y = body.maxY - placement.collapsed.height / 2
+        let inset = DesignTokens.headerSlotInset, width = DesignTokens.headerSlotWidth
+        func slot(_ x: CGFloat) -> (HeaderSide, Int)? { placement.headerSlot(at: CGPoint(x: x, y: y), in: body).map { ($0.side, $0.index) } }
+
+        XCTAssertEqual(slot(body.minX + 2)?.1, 0, "the margin outside the first slot counts as the first")
+        XCTAssertEqual(slot(body.minX + inset + width / 2)?.1, 0)
+        XCTAssertEqual(slot(body.minX + inset + width * 1.5)?.0, .leading)
+        XCTAssertEqual(slot(body.minX + inset + width * 1.5)?.1, 1)
+        XCTAssertEqual(slot(body.maxX - inset - width / 2)?.0, .trailing)
+        XCTAssertEqual(slot(body.maxX - inset - width / 2)?.1, 0, "the right side counts from the right edge")
+        XCTAssertNil(slot(body.midX), "the notch is no slot")
+    }
+
+    func testModulesSplitAroundTheMiddleFromTheOuterEdges() {
+        let arrangement = ModuleArrangement()
+        XCTAssertEqual(arrangement.leading, [.clipboard, .timer])
+        XCTAssertEqual(arrangement.trailing, [.spotify])
+        XCTAssertEqual(arrangement.module(on: .leading, slot: 1), .timer)
+        XCTAssertNil(arrangement.module(on: .leading, slot: 2), "past the last module")
+        XCTAssertNil(arrangement.module(on: .trailing, slot: 1))
+
+        let four = ModuleArrangement([.clipboard, .timer, .spotify, .clipboard])
+        XCTAssertEqual(four.trailing, [.clipboard, .spotify], "the right side lists its outermost module first")
+    }
+
+    func testCollapsedSidesShowTheirOuterModuleUnlessSomethingIsLive() {
+        let arrangement = ModuleArrangement()
+        XCTAssertEqual(arrangement.collapsed(on: .leading, live: nil), .clipboard)
+        XCTAssertEqual(arrangement.collapsed(on: .trailing, live: nil), .spotify)
+        XCTAssertEqual(arrangement.collapsed(on: .leading, live: .timer), .timer)
+        XCTAssertEqual(arrangement.collapsed(on: .trailing, live: .timer), .timer, "a live activity fills both sides")
     }
 
     // MARK: Simulated provider
@@ -465,6 +501,60 @@ final class WindowingTests: XCTestCase {
         state.collapse()
         XCTAssertFalse(state.isPinned)
         XCTAssertEqual(pinChanges, [true, false])
+    }
+
+    // MARK: More modules and live activities
+
+    func testAPeekSwitchesToTheModuleUnderThePointer() async {
+        let state = makeState()
+        movePointer(to: header(.clipboard, of: state), state)
+        await TestSupport.waitUntil { state.isExpanded }
+
+        let body = state.currentBody
+        let timerSlot = CGPoint(x: body.minX + DesignTokens.headerSlotInset + DesignTokens.headerSlotWidth * 1.5, y: body.maxY - state.placement.collapsed.height / 2)
+        movePointer(to: timerSlot, state)
+        await TestSupport.waitUntil { state.selectedTab == .timer }
+        XCTAssertEqual(state.selectedTab, .timer, "the second slot on the left is the timer")
+
+        // Further in on the left there is no module, so nothing changes.
+        movePointer(to: CGPoint(x: body.midX - state.placement.neutralWidth / 2 - 4, y: timerSlot.y), state)
+        await settle()
+        XCTAssertEqual(state.selectedTab, .timer)
+    }
+
+    func testALiveTimerFillsBothSidesOfTheCollapsedIsland() async {
+        let state = makeState(tab: .clipboard)
+        state.liveModule = { .timer }
+        movePointer(to: header(.spotify, of: state), state)
+        await TestSupport.waitUntil { state.isExpanded }
+        XCTAssertEqual(state.selectedTab, .timer, "the right side shows the countdown, so it opens the timer")
+    }
+
+    func testTheNeutralAreaOpensOnTheLiveModule() {
+        let state = makeState(tab: .spotify)
+        state.liveModule = { .timer }
+        state.toggle()
+        XCTAssertEqual(state.selectedTab, .timer)
+        XCTAssertTrue(state.isPinned)
+    }
+
+    func testPresentingOpensWithoutTakingFocus() async {
+        let state = makeState(tab: .clipboard)
+        state.present(.timer)
+        XCTAssertTrue(state.isExpanded)
+        XCTAssertFalse(state.isPinned, "a finished timer must not take keyboard focus from what the user is typing in")
+        XCTAssertEqual(state.selectedTab, .timer)
+
+        // The pointer happens to move nearby, never over the island: it must not count as leaving.
+        movePointer(to: CGPoint(x: state.currentBody.maxX + 30, y: state.currentBody.minY - 30), state)
+        await settle()
+        XCTAssertTrue(state.isExpanded, "a finished timer must not vanish before the user has seen it")
+
+        // It closes like a peek once the pointer has been over it and left.
+        movePointer(to: CGPoint(x: state.currentBody.midX, y: state.currentBody.midY), state)
+        movePointer(to: farAway, state)
+        await TestSupport.waitUntil { !state.isExpanded }
+        XCTAssertFalse(state.isExpanded)
     }
 
     func testPinDoesNothingWhileCollapsed() {

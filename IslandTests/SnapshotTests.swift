@@ -22,7 +22,7 @@ final class SnapshotTests: XCTestCase {
         let body = environment.state.currentBody
         let margin = DesignTokens.shadowPadding
         let size = CGSize(width: body.width + 2 * margin, height: body.height + margin)
-        let content = IslandRootView(state: environment.state, clipboard: environment.clipboard, spotify: environment.spotify)
+        let content = IslandRootView(state: environment.state, clipboard: environment.clipboard, spotify: environment.spotify, timer: environment.timer)
             .frame(width: size.width, height: size.height)
             // A mid-grey backdrop shows the island's outline, which a black one would hide.
             .background(Color(white: 0.55))
@@ -137,5 +137,35 @@ final class SnapshotTests: XCTestCase {
 
     func testSpotifyError() async throws {
         try await render("spotify-error", arguments: demo(.notchless, "--demo-spotify=error"), expand: .spotify)
+    }
+
+    // MARK: Timer
+
+    func testTimerIdle() async throws {
+        try await render("timer-idle", arguments: demo(.notchless), expand: .timer)
+    }
+
+    func testTimerRunning() async throws {
+        try await render("timer-running-notchless", arguments: demo(.notchless, "--demo-timer=running"), expand: .timer)
+    }
+
+    func testTimerRunningBesideNotch() async throws {
+        try await render("timer-running-notched", arguments: demo(.notched, "--demo-timer=running"), expand: .timer)
+    }
+
+    func testTimerPaused() async throws {
+        try await render("timer-paused", arguments: demo(.notchless, "--demo-timer=paused"), expand: .timer)
+    }
+
+    func testTimerFinished() async throws {
+        try await render("timer-finished", arguments: demo(.notchless, "--demo-timer=finished"), expand: .timer)
+    }
+
+    func testCollapsedTimer() async throws {
+        try await render("collapsed-timer-notchless", arguments: demo(.notchless, "--demo-timer=running"))
+    }
+
+    func testCollapsedTimerBesideNotch() async throws {
+        try await render("collapsed-timer-notched", arguments: demo(.notched, "--demo-timer=running"))
     }
 }

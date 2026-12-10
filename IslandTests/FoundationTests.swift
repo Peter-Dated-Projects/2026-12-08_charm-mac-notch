@@ -99,6 +99,15 @@ final class FoundationTests: XCTestCase {
         XCTAssertEqual(playback.track, FakeSpotifyController.demoPlaylist[0])
     }
 
+    func testAFinishedTimerOpensTheIslandOnItselfWithoutTakingFocus() async throws {
+        let environment = try AppEnvironment(configuration: LaunchConfiguration(arguments: ["--ui-testing", "--demo-data", "--demo-timer=finished"]))
+        await environment.prepare()
+        await TestSupport.waitUntil { environment.state.isExpanded }
+        XCTAssertTrue(environment.state.isExpanded)
+        XCTAssertEqual(environment.state.selectedTab, .timer)
+        XCTAssertFalse(environment.state.isPinned)
+    }
+
     func testUITestingWithoutDemoDataStartsEmpty() async throws {
         let environment = try AppEnvironment(configuration: LaunchConfiguration(arguments: ["--ui-testing"]))
         await environment.prepare()

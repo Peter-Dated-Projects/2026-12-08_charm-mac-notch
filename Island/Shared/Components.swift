@@ -237,3 +237,41 @@ struct PlaybackBars: View {
         .accessibilityHidden(true)
     }
 }
+
+/// A large round button for a module's main controls, such as the timer's pause and cancel.
+struct CircleButton: View {
+    enum Kind {
+        case neutral
+        case destructive
+    }
+
+    let systemName: String
+    let label: String
+    var kind: Kind = .neutral
+    var size: CGFloat = 48
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: size * 0.36, weight: .bold))
+                .foregroundStyle(kind == .destructive ? DesignTokens.danger : DesignTokens.textPrimary)
+                .frame(width: size, height: size)
+                .background(Circle().fill(fill))
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressableStyle())
+        .onHover { isHovered = $0 }
+        .animation(DesignTokens.quick, value: isHovered)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
+    private var fill: Color {
+        switch kind {
+        case .neutral: isHovered ? Color.white.opacity(0.2) : DesignTokens.surfaceStrong
+        case .destructive: DesignTokens.danger.opacity(isHovered ? 0.3 : 0.2)
+        }
+    }
+}

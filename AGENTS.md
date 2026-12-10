@@ -13,9 +13,9 @@ Use `./frieren.sh`. It is the only entrypoint; `scripts/` does not exist and sho
 | `./frieren.sh setup` | Checks Xcode, creates `.env.deploy`. |
 | `./frieren.sh run [args]` | Build and launch. `--demo-data` uses fakes. |
 | `./frieren.sh stop` / `status` / `logs` | Manage the running app. |
-| `./frieren.sh test unit` | 147 tests, ~15 s, nothing on screen. Run this after every change. |
+| `./frieren.sh test unit` | 172 tests, ~15 s, nothing on screen. Run this after every change. |
 | `./frieren.sh test ui` | Drives the real pointer and keyboard. Needs UI automation enabled (README, "Testing"). |
-| `./frieren.sh screenshots` | Renders all 19 states to `artifacts/screenshots/`. Look at them after any view change. |
+| `./frieren.sh screenshots` | Renders all 26 states to `artifacts/screenshots/`. Look at them after any view change. |
 | `./frieren.sh package` | Universal Release DMG in `dist/`, ad-hoc signed. Checks hardened runtime and entitlements. |
 | `./frieren.sh release` | **Uploads to Apple's notary service.** Developer ID signing and notarization; see `docs/release.md`. Never run it without being asked. |
 
@@ -27,9 +27,10 @@ Use `./frieren.sh`. It is the only entrypoint; `scripts/` does not exist and sho
 | `Island/App/LaunchConfiguration.swift` | Launch arguments. `--ui-testing` or `--demo-data` selects fakes everywhere. |
 | `Island/App/StatusItemController.swift`, `SettingsWindowController.swift` | The menu bar icon and the settings window, both plain AppKit. |
 | `Config/Island.entitlements` | The one entitlement: Apple Events, for Spotify under the hardened runtime. |
-| `Island/App/IslandRootView.swift` | The island's shell: header (two hit targets that double as tabs) and tab content. |
-| `Island/Windowing/IslandLayout.swift` | Pure placement maths for any display shape: the body's frame per state and tab, and which header area a point is over. |
-| `Island/Windowing/IslandState.swift` | Collapsed / peek / pinned state machine. Decides hover from the pointer's position. |
+| `Island/App/IslandRootView.swift` | The island's shell: the header (the module dock, and the collapsed live activity) and the selected module's content. |
+| `Island/Features/Timer/` | `TimerStore` (dates, not ticks; an injected clock for tests) and `TimerTabView` (setup with the hours/minutes editor, countdown, ring, outline stroke). |
+| `Island/Windowing/IslandLayout.swift` | Pure placement maths for any display shape: the body's frame per state and tab, and which header side and slot a point is over. |
+| `Island/Windowing/IslandState.swift` | Collapsed / peek / pinned state machine, and `ModuleArrangement` (which module sits in which header slot). Decides hover from the pointer's position. |
 | `Island/Windowing/IslandPanelController.swift` | The `NSPanel`: position, focus, dismissal monitors, pointer tracking. Knows nothing about features. |
 | `Island/Shared/DesignTokens.swift` | The whole visual system: colours, type scale, radii, motion. |
 | `Island/Features/Clipboard/ClipboardMonitor.swift` | Pasteboard polling and every permission rule. |
@@ -59,6 +60,11 @@ Use `./frieren.sh`. It is the only entrypoint; `scripts/` does not exist and sho
 - **Hover is decided from where the pointer is, not from events.** The panel's `NSTrackingArea` (`.activeAlways`, since Island is never the active app) only says "the pointer moved"; `IslandState.pointerMoved()` compares the position with the island's body and header areas. Never read `event.trackingArea` in `mouseMoved`: it raises an exception.
 - **A view at opacity 0 leaves the accessibility tree.** The clipboard rows' hover buttons do this, which is why the row carries Pin and Delete accessibility actions.
 - **Clipboard rows are one `ForEach`.** With one per section, a row moving between them kept its old accessibility value and action names.
+- **Adding a module:** a case in `IslandTab` (its order is the dock's order), a content height in `IslandMetrics.contentHeights`, a glyph and spoken label in `IslandHeader`, and its view in `IslandRootView`'s switch. Header slots are `DesignTokens.headerSlotWidth` wide; the view and `IslandPlacement.headerSlot` both use it, so hover follows.
+- **Live activities:** `IslandState.liveModule` names the module that fills the collapsed island (today only a running timer). Opening without aiming at a module goes there.
+- **`present(_:)` opens without focus and holds** until the pointer has been over the island, so a pointer resting in the window's transparent area can't close an alarm the user hasn't seen.
+- **Escape while a timer segment is selected** goes to the content (`IslandState.contentTakesEscape`), and only the next Escape closes the island.
+- **Don't clamp an `@Observable` property in its own `didSet`.** Assigning to it there calls the setter again and recurses until the stack overflows. Clamp in a computed property over private storage, as `TimerStore.length` does.
 - **Don't bring back `MenuBarExtra(isInserted:)`.** Binding it put SwiftUI into an endless main-menu rebuild as soon as the island took keyboard focus. The menu bar icon is an `NSStatusItem` for that reason, and the app's only SwiftUI scene is an unused `Settings` with its commands removed.
 - **Password managers' copies are skipped by pasteboard type** (`PasteboardMarker`), checked before the text is read.
 - **Closed source.** `LICENSE` is a proprietary notice; never add code under a licence that requires publishing source.

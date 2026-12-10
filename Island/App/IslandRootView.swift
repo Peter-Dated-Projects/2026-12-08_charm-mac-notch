@@ -8,6 +8,7 @@ struct IslandRootView: View {
     let state: IslandState
     let clipboard: ClipboardStore
     let spotify: SpotifyStore
+    let timer: TimerStore
     /// Shown in the island's right-click menu, which is the way in when the menu bar icon is turned off.
     var openSettings: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,7 +32,7 @@ struct IslandRootView: View {
             }
 
             VStack(spacing: 0) {
-                IslandHeader(state: state, clipboard: clipboard, spotify: spotify, expanded: expanded)
+                IslandHeader(state: state, clipboard: clipboard, spotify: spotify, timer: timer, expanded: expanded)
                     .frame(height: headerHeight)
                 // One slot, anchored at its top, so a tab that is fading out stays exactly where it was.
                 ZStack(alignment: .top) {
@@ -39,6 +40,10 @@ struct IslandRootView: View {
                         Group {
                             switch tab {
                             case .clipboard: ClipboardTabView(store: clipboard)
+                            case .timer:
+                                TimerTabView(store: timer, onDismiss: state.collapse, requestKeyboard: state.pin) { editing in
+                                    state.contentTakesEscape = editing
+                                }
                             case .spotify: SpotifyTabView(store: spotify)
                             }
                         }
@@ -51,6 +56,12 @@ struct IslandRootView: View {
                 .frame(width: placement.expanded.width, height: max(0, size.height - headerHeight), alignment: .top)
             }
             .frame(width: size.width, height: size.height, alignment: .top)
+            .overlay {
+                if expanded, tab == .timer, timer.isCounting {
+                    TimerOutline(store: timer, style: placement.style, cornerRadius: radius)
+                        .transition(.opacity)
+                }
+            }
             .clipShape(
                 UnevenRoundedRectangle(
                     topLeadingRadius: placement.style == .floating ? radius : 0,
@@ -93,29 +104,23 @@ struct IslandRootView: View {
 
 // MARK: - Header
 
-/// Two hit targets that become the two tabs, with a neutral gap between them where the notch is.
+/// The header is the module dock. Open, it shows a button for every module, split around the neutral middle (the
+/// notch, beside one). Closed, each side shows only its outermost module, or a live activity fills both sides:
+/// a running timer's ring on the left and its countdown on the right.
 ///
-/// Each side keeps its icon a fixed distance from the island's outer edge in both states, and its title grows
-/// inward from there. So as the island widens the icons ride its edges; nothing swaps position.
+/// The buttons are never inserted or removed. Hidden ones shrink to nothing, so as the island opens they grow out
+/// from where they will sit and nothing has to be placed anew while the shape is changing size.
 private struct IslandHeader: View {
     let state: IslandState
     let clipboard: ClipboardStore
     let spotify: SpotifyStore
+    let timer: TimerStore
     let expanded: Bool
 
     var body: some View {
+        let live: IslandTab? = timer.isActive ? .timer : nil
         HStack(spacing: 0) {
-            HeaderTarget(
-                identifier: "island.clipboard",
-                label: clipboardSpokenLabel,
-                isSelected: expanded && state.selectedTab == .clipboard,
-                isExpanded: expanded,
-                edge: .leading,
-                action: { state.open(.clipboard) }
-            ) {
-                clipboardIcon
-                title(expanded ? IslandTab.clipboard.title : nil, for: .clipboard, growsFrom: .leading)
-            }
+            ear(.leading, live: live)
 
             // Beside a notch this is exactly the notch's width, which keeps content out from under it.
             Button(action: state.toggle) {
@@ -127,43 +132,83 @@ private struct IslandHeader: View {
             .accessibilityIdentifier("island.neutral")
             .accessibilityLabel(expanded ? "Collapse Island" : "Expand Island")
 
-            HeaderTarget(
-                identifier: "island.spotify",
-                label: spotifySpokenLabel,
-                isSelected: expanded && state.selectedTab == .spotify,
-                isExpanded: expanded,
-                edge: .trailing,
-                action: { state.open(.spotify) }
-            ) {
-                title(spotifyTitle, for: .spotify, growsFrom: .trailing)
+            ear(.trailing, live: live)
+        }
+    }
+
+    private func ear(_ side: HeaderSide, live: IslandTab?) -> some View {
+        let outerFirst = state.modules.modules(on: side)
+        let collapsedModule = state.modules.collapsed(on: side, live: live)
+        // A live module that belongs to the other side shows its accessory here instead.
+        let showsLiveAccessory = !expanded && collapsedModule != nil && !outerFirst.contains(collapsedModule!)
+        let edge: HorizontalAlignment = side == .leading ? .leading : .trailing
+
+        return HStack(spacing: 0) {
+            ForEach(side == .leading ? outerFirst : outerFirst.reversed()) { module in
+                let isVisible = expanded || (module == collapsedModule && !showsLiveAccessory)
+                ModuleSlot(
+                    identifier: "island.\(module.rawValue)",
+                    label: spokenLabel(for: module),
+                    isVisible: isVisible,
+                    fillsEar: !expanded,
+                    edge: edge,
+                    isSelected: expanded && state.selectedTab == module,
+                    isExpanded: expanded,
+                    action: { state.open(module) }
+                ) {
+                    glyph(for: module)
+                }
+            }
+            if side == .trailing {
+                ModuleSlot(
+                    identifier: "island.timer.remaining",
+                    label: spokenLabel(for: .timer),
+                    isVisible: showsLiveAccessory,
+                    fillsEar: true,
+                    edge: edge,
+                    isSelected: false,
+                    isExpanded: false,
+                    action: { state.open(.timer) }
+                ) {
+                    // Text, not a glyph: it skips the glyph's inner padding, so up to 23:59:59 clears a notch.
+                    TimerCountdownText(store: timer)
+                        .padding(.trailing, -8)
+                }
+            }
+        }
+        .padding(.horizontal, DesignTokens.headerSlotInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))
+    }
+
+    @ViewBuilder private func glyph(for module: IslandTab) -> some View {
+        switch module {
+        case .clipboard: clipboardIcon
+        case .timer: timerIcon
+        case .spotify:
+            HStack(spacing: 6) {
+                // A floating capsule has room for the track while closed; beside a notch the icon stands alone.
+                if !expanded, state.placement.notchWidth == nil, let title = spotify.nowPlaying?.title {
+                    Text(title)
+                        .font(.islandLabel)
+                        .foregroundStyle(DesignTokens.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 120, alignment: .trailing)
+                        // Wider than its side, it runs on into the empty middle of the capsule.
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                }
                 spotifyIcon
             }
         }
     }
 
-    /// A tab's title. It is always part of the layout and opens by growing from its icon, rather than being
-    /// inserted and removed, so it never has to be placed anew while the island is changing size.
-    private func title(_ text: String?, for tab: IslandTab, growsFrom edge: HorizontalAlignment) -> some View {
-        let isSelected = expanded && state.selectedTab == tab
-        return Text(text ?? tab.title)
-            .font(.islandLabel)
-            .foregroundStyle(isSelected ? DesignTokens.textPrimary : (expanded ? DesignTokens.textTertiary : DesignTokens.textSecondary))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: 120)
-            .fixedSize()
-            .padding(edge == .leading ? .leading : .trailing, 6)
-            .frame(width: text == nil ? 0 : nil, alignment: Alignment(horizontal: edge, vertical: .center))
-            .clipped()
-            .opacity(text == nil ? 0 : 1)
-            .accessibilityHidden(true)
-    }
-
-    /// Expanded, the tab's name. Collapsed, a floating capsule has room for the track; beside a notch the
-    /// icon stands alone.
-    private var spotifyTitle: String? {
-        if expanded { return IslandTab.spotify.title }
-        return state.placement.notchWidth == nil ? spotify.nowPlaying?.title : nil
+    private func spokenLabel(for module: IslandTab) -> String {
+        switch module {
+        case .clipboard: clipboardSpokenLabel
+        case .timer: timerSpokenLabel
+        case .spotify: spotifySpokenLabel
+        }
     }
 
     // MARK: Clipboard
@@ -190,6 +235,34 @@ private struct IslandHeader: View {
         return clipboard.totalCount == 1 ? "Clipboard, 1 item" : "Clipboard, \(clipboard.totalCount) items"
     }
 
+    // MARK: Timer
+
+    @ViewBuilder private var timerIcon: some View {
+        if case .finished = timer.phase {
+            Image(systemName: "bell.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(DesignTokens.timer)
+                .frame(width: 16, height: 16)
+        } else if timer.isActive {
+            TimerRing(store: timer)
+        } else {
+            Image(systemName: "timer")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(iconTint(for: .timer, isLive: false))
+                .frame(width: 16, height: 16)
+        }
+    }
+
+    private var timerSpokenLabel: String {
+        if expanded { return "Timer" }
+        switch timer.phase {
+        case .idle: return "Timer"
+        case .running: return "Timer, \(TimerStore.format(timer.remaining(at: .now))) left"
+        case .paused(let remaining): return "Timer, paused, \(TimerStore.format(remaining)) left"
+        case .finished: return "Timer, done"
+        }
+    }
+
     // MARK: Spotify
 
     @ViewBuilder private var spotifyIcon: some View {
@@ -211,42 +284,55 @@ private struct IslandHeader: View {
     }
 
     /// Collapsed, an icon is bright while its module has something going on and dim otherwise.
-    /// Expanded, brightness marks the selected tab instead.
+    /// Expanded, brightness marks the selected module instead.
     private func iconTint(for tab: IslandTab, isLive: Bool) -> Color {
         if expanded { return state.selectedTab == tab ? DesignTokens.textPrimary : DesignTokens.textTertiary }
         return isLive ? DesignTokens.textPrimary : DesignTokens.glyph
     }
 }
 
-/// One of the two header hit targets. Resting the pointer on it peeks at its tab (the state works that out from
-/// the pointer's position); clicking pins the island open on it.
-private struct HeaderTarget<Label: View>: View {
+/// One module's button in the header. Open, it is one fixed-width slot that fills when selected. Closed, it is the
+/// whole side of the island, with its glyph at the outer edge. Resting the pointer on it peeks at the module (the
+/// state works that out from the pointer's position); clicking pins the island open on it.
+private struct ModuleSlot<Glyph: View>: View {
     let identifier: String
     let label: String
+    let isVisible: Bool
+    /// Closed, the slot is the whole side of the island, so anywhere on it is a target.
+    let fillsEar: Bool
+    let edge: HorizontalAlignment
     let isSelected: Bool
     let isExpanded: Bool
-    /// The side of the island this target sits on. Its content hugs that edge.
-    let edge: HorizontalAlignment
     let action: () -> Void
-    @ViewBuilder let content: Label
+    @ViewBuilder let glyph: Glyph
     @State private var isHovered = false
 
     var body: some View {
+        // The slot is `headerSlotWidth` wide: a 28 pt capsule with 2 pt either side, so neighbours sit 4 pt apart.
+        let capsuleInset = (DesignTokens.headerSlotWidth - 28) / 2
         Button(action: action) {
-            HStack(spacing: 0) { content }
-                .padding(.horizontal, 10)
-                .frame(height: 24)
+            glyph
+                .padding(.horizontal, 6)
+                // Anchored to the outer edge, so a glyph too wide for its slot spills inward, never off the island.
+                .frame(minWidth: 28, minHeight: 24, alignment: Alignment(horizontal: edge, vertical: .center))
                 .background(Capsule().fill(fill))
-                .padding(.horizontal, DesignTokens.contentInset)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))
+                .padding(.horizontal, capsuleInset)
+                // Filling, it is exactly its side's width even when a long title overflows it.
+                .frame(minWidth: fillsEar ? 0 : nil, maxWidth: fillsEar ? .infinity : nil, maxHeight: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .frame(width: isVisible ? nil : 0)
+        // Hidden, it is cut to nothing. Shown, a track title may run past it into the capsule's empty middle.
+        .clipShape(Rectangle().inset(by: isVisible ? -160 : 0))
+        .opacity(isVisible ? 1 : 0)
+        .allowsHitTesting(isVisible)
         .onHover { isHovered = $0 }
         .animation(DesignTokens.quick, value: isHovered)
         .accessibilityIdentifier(identifier)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help(isExpanded ? label : "")
     }
 
     private var fill: Color {

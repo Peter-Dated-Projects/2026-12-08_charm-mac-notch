@@ -8,6 +8,7 @@ final class Preferences {
         static let lastTab = "island.lastTab"
         static let topInset = "island.topInset"
         static let showsMenuBarIcon = "app.showsMenuBarIcon"
+        static let timerLength = "timer.length"
     }
 
     /// Demo and test launches get a throwaway store, so they never see or change the user's real settings.
@@ -24,7 +25,7 @@ final class Preferences {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        defaults.register(defaults: [Key.topInset: Self.defaultTopInset, Key.showsMenuBarIcon: true])
+        defaults.register(defaults: [Key.topInset: Self.defaultTopInset, Key.showsMenuBarIcon: true, Key.timerLength: 300.0])
     }
 
     /// Capture is opt-in, so an unset value means off.
@@ -41,6 +42,12 @@ final class Preferences {
     var showsMenuBarIcon: Bool {
         get { defaults.bool(forKey: Key.showsMenuBarIcon) }
         set { defaults.set(newValue, forKey: Key.showsMenuBarIcon) }
+    }
+
+    /// The duration the timer was last set to, in seconds, so it opens ready to run again.
+    var timerLength: TimeInterval {
+        get { defaults.double(forKey: Key.timerLength) }
+        set { defaults.set(newValue, forKey: Key.timerLength) }
     }
 
     /// Gap below the menu bar for a floating capsule, in points.

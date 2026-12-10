@@ -6,7 +6,7 @@ struct IslandMetrics: Equatable {
     var collapsedSize = CGSize(width: 280, height: 44)
     var expandedWidth: CGFloat = 420
     /// Height of each tab's content, below the header. The island morphs between them.
-    var contentHeights: [IslandTab: CGFloat] = [.clipboard: 276, .spotify: 150]
+    var contentHeights: [IslandTab: CGFloat] = [.clipboard: 276, .timer: 112, .spotify: 150]
     /// Gap between the menu-bar edge and a floating capsule. User-configurable.
     var topInset: CGFloat = 6
     /// Minimum distance kept from the screen edges.
@@ -15,6 +15,12 @@ struct IslandMetrics: Equatable {
     var notchEarWidth: CGFloat = 64
     /// Width of the middle of a floating capsule's header that belongs to neither tab.
     var floatingNeutralWidth: CGFloat = 56
+}
+
+/// The two halves of the header, either side of the neutral middle.
+enum HeaderSide: Equatable {
+    case leading
+    case trailing
 }
 
 /// Where the island sits on a display, in both states. Pure geometry: no AppKit, so every display shape is unit-testable.
@@ -97,13 +103,23 @@ struct IslandPlacement: Equatable {
         isExpanded ? expanded(tab) : collapsed
     }
 
-    /// Which tab's header area a screen point is over within `body`, or nil for the neutral middle and for
-    /// anything below the header. The header view lays itself out from the same numbers.
-    func headerTab(at point: CGPoint, in body: CGRect) -> IslandTab? {
+    /// Which side of the header a screen point is over within `body`, or nil for the neutral middle and for
+    /// anything below the header.
+    func headerSide(at point: CGPoint, in body: CGRect) -> HeaderSide? {
         guard body.contains(point), point.y >= body.maxY - collapsed.height else { return nil }
-        if point.x < body.midX - neutralWidth / 2 { return .clipboard }
-        if point.x > body.midX + neutralWidth / 2 { return .spotify }
+        if point.x < body.midX - neutralWidth / 2 { return .leading }
+        if point.x > body.midX + neutralWidth / 2 { return .trailing }
         return nil
+    }
+
+    /// The header slot a screen point is over: its side, and how many slots in from the island's outer edge.
+    /// Slots are a fixed width, so the index may be past the last module; the margin outside the first slot
+    /// counts as the first. The header view lays its module buttons out from the same numbers.
+    func headerSlot(at point: CGPoint, in body: CGRect) -> (side: HeaderSide, index: Int)? {
+        guard let side = headerSide(at: point, in: body) else { return nil }
+        let fromEdge = side == .leading ? point.x - body.minX : body.maxX - point.x
+        let index = Int((fromEdge - DesignTokens.headerSlotInset) / DesignTokens.headerSlotWidth)
+        return (side, max(0, index))
     }
 
     /// Frame of the panel window: the largest body plus room for its shadow. It is the same in every state,
