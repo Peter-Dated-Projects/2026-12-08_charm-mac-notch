@@ -6,7 +6,7 @@ struct IslandMetrics: Equatable {
     var collapsedSize = CGSize(width: 280, height: 44)
     var expandedWidth: CGFloat = 420
     /// Height of each tab's content, below the header. The island morphs between them.
-    var contentHeights: [IslandTab: CGFloat] = [.clipboard: 276, .timer: 112, .spotify: 150]
+    var contentHeights: [IslandTab: CGFloat] = [.files: 304, .timer: 112, .voice: 220, .spotify: 150]
     /// Gap between the menu-bar edge and a floating capsule. User-configurable.
     var topInset: CGFloat = 6
     /// Minimum distance kept from the screen edges.

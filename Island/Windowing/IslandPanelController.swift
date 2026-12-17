@@ -12,7 +12,7 @@ final class IslandPanel: NSPanel {
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         identifier = NSUserInterfaceItemIdentifier("island.panel")
-        title = "Island"
+        title = "Charm Notch"
         isFloatingPanel = true
         // Clicking a button leaves focus in the user's app; only a text field pulls it into the panel.
         becomesKeyOnlyIfNeeded = true
@@ -40,7 +40,7 @@ private final class IslandHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// A click on SwiftUI content must not pull keyboard focus into the panel by itself. Left alone, the hosting
-    /// view claims focus for some clicks (the header's middle) and not others (a clipboard row), which pinned
+    /// view claims focus for some clicks (the header's middle) and not others (a file row), which pinned
     /// the island on mouse-down and let the same click's mouse-up close it. The search field is a real AppKit
     /// text view underneath, so it still takes focus when clicked.
     override var needsPanelToBecomeKey: Bool { false }
@@ -79,7 +79,7 @@ private final class IslandHostingView<Content: View>: NSHostingView<Content> {
 /// The window is one fixed size, big enough for the largest expanded island, and mostly transparent. macOS
 /// passes clicks and hover through transparent pixels to whatever is underneath, so the window never has to be
 /// resized to open or close the island. Resizing it mid-animation is what used to make the island jump.
-/// It knows nothing about Clipboard or Spotify; it is handed an opaque root view.
+/// It knows nothing about the modules; it is handed an opaque root view.
 @MainActor
 final class IslandPanelController {
     private let state: IslandState
@@ -92,6 +92,8 @@ final class IslandPanelController {
     private var outsideClickMonitor: Any?
     private var localMonitor: Any?
     private(set) var isVisible = false
+    /// Set inside the unit-test host: the controller keeps its state but never puts the panel on screen.
+    var staysOffScreen = false
 
     init(state: IslandState, displayProvider: DisplayLayoutProviding, metrics: @escaping () -> IslandMetrics, rootView: AnyView) {
         self.state = state
@@ -106,6 +108,7 @@ final class IslandPanelController {
         let panel = self.panel ?? makePanel()
         isVisible = true
         reposition()
+        guard !staysOffScreen else { return }
         // Unlike makeKeyAndOrderFront, this neither activates the app nor takes keyboard focus.
         panel.orderFrontRegardless()
     }
@@ -150,7 +153,7 @@ final class IslandPanelController {
     /// and Escape and keyboard navigation work. A hover peek never gets here.
     func pinnedChanged(_ pinned: Bool) {
         log.debug("pinned \(pinned)")
-        guard pinned, let panel, !panel.isKeyWindow else { return }
+        guard pinned, !staysOffScreen, let panel, !panel.isKeyWindow else { return }
         panel.makeKey()
         // No field is focused until the user clicks one.
         panel.makeFirstResponder(nil)
@@ -217,13 +220,25 @@ final class IslandPanelController {
             log.debug("click outside")
             MainActor.assumeIsolated { self?.state.collapse() }
         }
-        // Escape, plus clicks on Island's own other surfaces (its menu-bar item, Settings), which the global
+        // Escape, Tab, plus clicks on Island's own other surfaces (its menu-bar item, Settings), which the global
         // monitor never reports.
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mouseDowns.union(.keyDown)) { [weak self] event in
             let escapeKeyCode: UInt16 = 53
+            let tabKeyCode: UInt16 = 48
             let isKeyDown = event.type == .keyDown
-            if isKeyDown, event.keyCode != escapeKeyCode { return event }
             let windowNumber = event.windowNumber
+            // Tab and Shift-Tab in the island switch module, unless content is using the keyboard (a timer segment).
+            if isKeyDown, event.keyCode == tabKeyCode {
+                let backward = event.modifierFlags.contains(.shift)
+                let handled = MainActor.assumeIsolated {
+                    guard let self, self.state.isExpanded, windowNumber == self.panel?.windowNumber,
+                          !self.state.contentTakesEscape else { return false }
+                    self.state.cycleModule(forward: !backward)
+                    return true
+                }
+                return handled ? nil : event
+            }
+            if isKeyDown, event.keyCode != escapeKeyCode { return event }
             let swallow = MainActor.assumeIsolated {
                 guard let self, self.state.isExpanded else { return false }
                 if isKeyDown, self.state.contentTakesEscape { return false }

@@ -19,7 +19,7 @@ final class SettingsWindowController {
 
     private func makeWindow() -> NSWindow {
         let window = NSWindow(contentViewController: NSHostingController(rootView: content()))
-        window.title = "Island Settings"
+        window.title = "Charm Notch Settings"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("island.settings")

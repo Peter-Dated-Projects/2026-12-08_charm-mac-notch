@@ -11,14 +11,14 @@ struct SpotifyTabView: View {
                 StatusMessage(
                     symbol: "music.note",
                     title: "Connecting to Spotify…",
-                    message: "If macOS asks whether Island may control Spotify, choose Allow.",
+                    message: "If macOS asks whether Charm Notch may control Spotify, choose Allow.",
                     showsProgress: true
                 )
             case .notInstalled:
                 StatusMessage(
                     symbol: "questionmark.app",
                     title: "Spotify isn't installed",
-                    message: "Island controls the Spotify desktop app. Install and open it, and it shows up here."
+                    message: "Charm Notch controls the Spotify desktop app. Install and open it, and it shows up here."
                 )
             case .notRunning:
                 StatusMessage(
@@ -32,8 +32,8 @@ struct SpotifyTabView: View {
             case .permissionDenied:
                 StatusMessage(
                     symbol: "lock",
-                    title: "Island can't control Spotify",
-                    message: "Turn on Spotify for Island in System Settings → Privacy & Security → Automation.",
+                    title: "Charm Notch can't control Spotify",
+                    message: "Turn on Spotify for Charm Notch in System Settings → Privacy & Security → Automation.",
                     tint: DesignTokens.warning,
                     primary: StatusAction(title: "Open Settings", identifier: "spotify.settings") { Self.openAutomationSettings() },
                     secondary: StatusAction(title: "Try Again", identifier: "spotify.retry") {

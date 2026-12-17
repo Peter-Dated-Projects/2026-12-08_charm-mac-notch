@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A1000000000000000000A001"
-               BuildableName = "Island.app"
+               BuildableName = "Charm Notch.app"
                BlueprintName = "Island"
                ReferencedContainer = "container:Island.xcodeproj">
             </BuildableReference>
@@ -68,7 +68,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A1000000000000000000A001"
-            BuildableName = "Island.app"
+            BuildableName = "Charm Notch.app"
             BlueprintName = "Island"
             ReferencedContainer = "container:Island.xcodeproj">
          </BuildableReference>
@@ -85,7 +85,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A1000000000000000000A001"
-            BuildableName = "Island.app"
+            BuildableName = "Charm Notch.app"
             BlueprintName = "Island"
             ReferencedContainer = "container:Island.xcodeproj">
          </BuildableReference>

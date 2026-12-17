@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Island
 
@@ -14,7 +15,7 @@ final class WindowingTests: XCTestCase {
 
         XCTAssertEqual(placement.style, .floating)
         XCTAssertEqual(placement.collapsed, CGRect(x: 580, y: 826, width: 280, height: 44))
-        XCTAssertEqual(placement.expanded, CGRect(x: 510, y: 550, width: 420, height: 320), "the 44 pt header plus the tallest tab")
+        XCTAssertEqual(placement.expanded, CGRect(x: 510, y: 522, width: 420, height: 348), "the 44 pt header plus the tallest tab")
         XCTAssertEqual(placement.collapsed.midX, display.frame.midX, "horizontally centred")
         XCTAssertEqual(placement.collapsed.maxY, display.visibleFrame.maxY - metrics.topInset, "inset below the menu bar")
     }
@@ -29,7 +30,7 @@ final class WindowingTests: XCTestCase {
         XCTAssertEqual(placement.collapsed.height, notch.height)
         XCTAssertEqual(placement.collapsed.width, notch.width + 2 * metrics.notchEarWidth)
         XCTAssertEqual(placement.collapsed.midX, notch.midX)
-        XCTAssertEqual(placement.expanded.height, notch.height + 276, "content opens below the notch band")
+        XCTAssertEqual(placement.expanded.height, notch.height + 304, "content opens below the notch band")
         XCTAssertEqual(placement.neutralWidth, notch.width, "the header keeps clear of the notch")
         XCTAssertEqual(placement.expanded.maxY, display.frame.maxY)
     }
@@ -145,29 +146,29 @@ final class WindowingTests: XCTestCase {
 
     func testEachTabHasItsOwnHeight() {
         let placement = IslandPlacement.compute(for: DisplayProfile.notched.geometry, metrics: metrics)
-        XCTAssertEqual(placement.expanded(.clipboard).height, 32 + 276)
+        XCTAssertEqual(placement.expanded(.files).height, 32 + 304)
         XCTAssertEqual(placement.expanded(.spotify).height, 32 + 150, "the player is compact, so the island is shorter for it")
-        XCTAssertEqual(placement.expanded, placement.expanded(.clipboard), "the envelope is the tallest tab")
+        XCTAssertEqual(placement.expanded, placement.expanded(.files), "the envelope is the tallest tab")
     }
 
     func testHeaderSidesSitEitherSideOfTheNeutralMiddle() throws {
         for profile in [DisplayProfile.notched, .notchless] {
             let placement = IslandPlacement.compute(for: profile.geometry, metrics: metrics)
-            for body in [placement.collapsed, placement.expanded(.clipboard)] {
+            for body in [placement.collapsed, placement.expanded(.files)] {
                 let headerY = body.maxY - placement.collapsed.height / 2
                 XCTAssertEqual(placement.headerSide(at: CGPoint(x: body.minX + 10, y: headerY), in: body), .leading, "\(profile)")
                 XCTAssertEqual(placement.headerSide(at: CGPoint(x: body.maxX - 10, y: headerY), in: body), .trailing, "\(profile)")
                 XCTAssertNil(placement.headerSide(at: CGPoint(x: body.midX, y: headerY), in: body), "the middle belongs to neither side")
                 XCTAssertNil(placement.headerSide(at: CGPoint(x: body.minX - 5, y: headerY), in: body), "outside the island")
             }
-            let expanded = placement.expanded(.clipboard)
+            let expanded = placement.expanded(.files)
             XCTAssertNil(placement.headerSide(at: CGPoint(x: expanded.minX + 10, y: expanded.minY + 10), in: expanded), "content is not header")
         }
     }
 
     func testHeaderSlotsCountInFromTheOuterEdge() throws {
         let placement = IslandPlacement.compute(for: DisplayProfile.notched.geometry, metrics: metrics)
-        let body = placement.expanded(.clipboard)
+        let body = placement.expanded(.files)
         let y = body.maxY - placement.collapsed.height / 2
         let inset = DesignTokens.headerSlotInset, width = DesignTokens.headerSlotWidth
         func slot(_ x: CGFloat) -> (HeaderSide, Int)? { placement.headerSlot(at: CGPoint(x: x, y: y), in: body).map { ($0.side, $0.index) } }
@@ -183,19 +184,20 @@ final class WindowingTests: XCTestCase {
 
     func testModulesSplitAroundTheMiddleFromTheOuterEdges() {
         let arrangement = ModuleArrangement()
-        XCTAssertEqual(arrangement.leading, [.clipboard, .timer])
-        XCTAssertEqual(arrangement.trailing, [.spotify])
+        XCTAssertEqual(arrangement.leading, [.files, .timer])
+        XCTAssertEqual(arrangement.trailing, [.spotify, .voice])
         XCTAssertEqual(arrangement.module(on: .leading, slot: 1), .timer)
         XCTAssertNil(arrangement.module(on: .leading, slot: 2), "past the last module")
-        XCTAssertNil(arrangement.module(on: .trailing, slot: 1))
+        XCTAssertEqual(arrangement.module(on: .trailing, slot: 1), .voice)
+        XCTAssertNil(arrangement.module(on: .trailing, slot: 2))
 
-        let four = ModuleArrangement([.clipboard, .timer, .spotify, .clipboard])
-        XCTAssertEqual(four.trailing, [.clipboard, .spotify], "the right side lists its outermost module first")
+        let four = ModuleArrangement([.files, .timer, .spotify, .files])
+        XCTAssertEqual(four.trailing, [.files, .spotify], "the right side lists its outermost module first")
     }
 
     func testCollapsedSidesShowTheirOuterModuleUnlessSomethingIsLive() {
         let arrangement = ModuleArrangement()
-        XCTAssertEqual(arrangement.collapsed(on: .leading, live: nil), .clipboard)
+        XCTAssertEqual(arrangement.collapsed(on: .leading, live: nil), .files)
         XCTAssertEqual(arrangement.collapsed(on: .trailing, live: nil), .spotify)
         XCTAssertEqual(arrangement.collapsed(on: .leading, live: .timer), .timer)
         XCTAssertEqual(arrangement.collapsed(on: .trailing, live: .timer), .timer, "a live activity fills both sides")
@@ -226,7 +228,7 @@ final class WindowingTests: XCTestCase {
     private var pointer = CGPoint(x: -1000, y: -1000)
 
     /// A state with short hover delays and a scripted pointer, so no test depends on the real mouse.
-    private func makeState(tab: IslandTab = .clipboard) -> IslandState {
+    private func makeState(tab: IslandTab = .files) -> IslandState {
         let state = IslandState(selectedTab: tab, placement: .compute(for: DisplayProfile.notchless.geometry))
         state.hoverOpenDelay = .milliseconds(30)
         state.hoverCloseDelay = .milliseconds(30)
@@ -254,14 +256,14 @@ final class WindowingTests: XCTestCase {
         XCTAssertEqual(state.selectedTab, .spotify)
 
         state.collapse()
-        state.open(.clipboard)
+        state.open(.files)
         XCTAssertTrue(state.isExpanded)
-        XCTAssertEqual(state.selectedTab, .clipboard)
+        XCTAssertEqual(state.selectedTab, .files)
     }
 
     func testSelectingTheOtherTabWhileExpandedSwitchesWithoutCollapsing() {
         let state = makeState()
-        state.open(.clipboard)
+        state.open(.files)
         state.open(.spotify)
         XCTAssertTrue(state.isExpanded)
         XCTAssertEqual(state.selectedTab, .spotify)
@@ -287,8 +289,8 @@ final class WindowingTests: XCTestCase {
         state.expansionDidChange = { changes.append($0) }
 
         state.collapse()
-        state.open(.clipboard)
-        state.open(.clipboard)
+        state.open(.files)
+        state.open(.files)
         state.collapse()
         state.collapse()
         XCTAssertEqual(changes, [true, false])
@@ -299,7 +301,7 @@ final class WindowingTests: XCTestCase {
         var tabs: [IslandTab] = []
         state.selectedTabDidChange = { tabs.append($0) }
 
-        state.open(.clipboard)
+        state.open(.files)
         state.open(.spotify)
         state.open(.spotify)
         XCTAssertEqual(tabs, [.spotify])
@@ -307,8 +309,8 @@ final class WindowingTests: XCTestCase {
 
     func testTheBodyFollowsTheStateAndTheSelectedTab() {
         let state = makeState()
-        state.open(.clipboard)
-        XCTAssertEqual(state.currentBody, state.placement.expanded(.clipboard))
+        state.open(.files)
+        XCTAssertEqual(state.currentBody, state.placement.expanded(.files))
         state.open(.spotify)
         XCTAssertEqual(state.currentBody, state.placement.expanded(.spotify))
         state.collapse()
@@ -322,7 +324,7 @@ final class WindowingTests: XCTestCase {
     /// The middle of a tab's header area in the island as it is currently shown.
     private func header(_ tab: IslandTab, of state: IslandState) -> CGPoint {
         let body = state.currentBody
-        let x = tab == .clipboard ? body.minX + 20 : body.maxX - 20
+        let x = tab == .files ? body.minX + 20 : body.maxX - 20
         return CGPoint(x: x, y: body.maxY - state.placement.collapsed.height / 2)
     }
 
@@ -352,9 +354,9 @@ final class WindowingTests: XCTestCase {
     }
 
     func testPeekShowsTheAreaThePointerCameToRestOn() async {
-        let state = makeState(tab: .clipboard)
-        // The pointer crosses the clipboard side on its way to the Spotify side, all within the dwell time.
-        movePointer(to: header(.clipboard, of: state), state)
+        let state = makeState(tab: .files)
+        // The pointer crosses the Files side on its way to the Spotify side, all within the dwell time.
+        movePointer(to: header(.files, of: state), state)
         movePointer(to: header(.spotify, of: state), state)
 
         await TestSupport.waitUntil { state.isExpanded }
@@ -363,7 +365,7 @@ final class WindowingTests: XCTestCase {
 
     func testSweepingAcrossWithoutRestingDoesNotOpen() async {
         let state = makeState()
-        movePointer(to: header(.clipboard, of: state), state)
+        movePointer(to: header(.files, of: state), state)
         movePointer(to: farAway, state)
         await settle()
         XCTAssertFalse(state.isExpanded)
@@ -371,7 +373,7 @@ final class WindowingTests: XCTestCase {
 
     func testAPointerThatLeavesWithoutAnEventDoesNotOpenThePeek() async {
         let state = makeState()
-        movePointer(to: header(.clipboard, of: state), state)
+        movePointer(to: header(.files, of: state), state)
         // It leaves, but no event says so. The state looks again before acting.
         pointer = farAway
         await settle()
@@ -380,7 +382,7 @@ final class WindowingTests: XCTestCase {
 
     func testAPeekClosesAfterThePointerLeaves() async {
         let state = makeState()
-        movePointer(to: header(.clipboard, of: state), state)
+        movePointer(to: header(.files, of: state), state)
         await TestSupport.waitUntil { state.isExpanded }
 
         movePointer(to: farAway, state)
@@ -389,9 +391,30 @@ final class WindowingTests: XCTestCase {
         XCTAssertFalse(state.isExpanded)
     }
 
+    func testAFileDraggedOverTheIslandPeeksAtFilesAndClosesWhenThePointerLeaves() async {
+        let state = makeState(tab: .spotify)
+        movePointer(to: header(.spotify, of: state), state)
+        state.peek(.files)
+        XCTAssertTrue(state.isExpanded)
+        XCTAssertFalse(state.isPinned, "a drag never takes keyboard focus")
+        XCTAssertEqual(state.selectedTab, .files)
+
+        movePointer(to: farAway, state)
+        await TestSupport.waitUntil { !state.isExpanded }
+        XCTAssertFalse(state.isExpanded, "like any peek, it closes once the pointer leaves")
+    }
+
+    func testADragOverAPinnedIslandSwitchesToFilesAndStaysPinned() {
+        let state = makeState()
+        state.open(.timer)
+        state.peek(.files)
+        XCTAssertTrue(state.isPinned)
+        XCTAssertEqual(state.selectedTab, .files)
+    }
+
     func testComingBackWithinTheGracePeriodKeepsThePeekOpen() async {
         let state = makeState()
-        movePointer(to: header(.clipboard, of: state), state)
+        movePointer(to: header(.files, of: state), state)
         await TestSupport.waitUntil { state.isExpanded }
 
         movePointer(to: farAway, state)
@@ -402,25 +425,25 @@ final class WindowingTests: XCTestCase {
 
     func testAPeekStaysOpenWhileThePointerIsOverTheContent() async {
         let state = makeState()
-        movePointer(to: header(.clipboard, of: state), state)
+        movePointer(to: header(.files, of: state), state)
         await TestSupport.waitUntil { state.isExpanded }
 
         // Well below the header, near the bottom of the panel.
         movePointer(to: CGPoint(x: state.currentBody.midX, y: state.currentBody.minY + 20), state)
         await settle()
         XCTAssertTrue(state.isExpanded)
-        XCTAssertEqual(state.selectedTab, .clipboard)
+        XCTAssertEqual(state.selectedTab, .files)
     }
 
     func testAPeekFollowsThePointerToTheOtherTab() async {
         let state = makeState()
         var tabs: [IslandTab] = []
         state.selectedTabDidChange = { tabs.append($0) }
-        movePointer(to: header(.clipboard, of: state), state)
+        movePointer(to: header(.files, of: state), state)
         await TestSupport.waitUntil { state.isExpanded }
 
         movePointer(to: header(.spotify, of: state), state)
-        XCTAssertEqual(state.selectedTab, .clipboard, "it waits out the dwell, so brushing past a tab does not flip it")
+        XCTAssertEqual(state.selectedTab, .files, "it waits out the dwell, so brushing past a tab does not flip it")
         await TestSupport.waitUntil { state.selectedTab == .spotify }
         XCTAssertEqual(state.selectedTab, .spotify)
         XCTAssertTrue(state.isExpanded)
@@ -430,23 +453,23 @@ final class WindowingTests: XCTestCase {
 
     func testThePointerStillCountsAsInsideAfterThePeekShrinksToAShorterTab() async {
         let state = makeState()
-        movePointer(to: header(.clipboard, of: state), state)
+        movePointer(to: header(.files, of: state), state)
         await TestSupport.waitUntil { state.isExpanded }
         movePointer(to: header(.spotify, of: state), state)
         await TestSupport.waitUntil { state.selectedTab == .spotify }
 
-        // Below the shorter Spotify panel, where the taller clipboard panel used to be.
-        movePointer(to: CGPoint(x: state.currentBody.midX, y: state.placement.expanded(.clipboard).minY + 10), state)
+        // Below the shorter Spotify panel, where the taller Files panel used to be.
+        movePointer(to: CGPoint(x: state.currentBody.midX, y: state.placement.expanded(.files).minY + 10), state)
         await TestSupport.waitUntil { !state.isExpanded }
         XCTAssertFalse(state.isExpanded, "hover follows the shape that is actually drawn")
     }
 
     func testAPinnedIslandIgnoresThePointer() async {
         let state = makeState()
-        state.open(.clipboard)
+        state.open(.files)
         movePointer(to: header(.spotify, of: state), state)
         await settle()
-        XCTAssertEqual(state.selectedTab, .clipboard, "a pinned island changes tab on a click, not on hover")
+        XCTAssertEqual(state.selectedTab, .files, "a pinned island changes tab on a click, not on hover")
 
         movePointer(to: farAway, state)
         await settle()
@@ -455,7 +478,7 @@ final class WindowingTests: XCTestCase {
 
     func testClickingATabDuringAPeekPinsIt() async {
         let state = makeState()
-        movePointer(to: header(.clipboard, of: state), state)
+        movePointer(to: header(.files, of: state), state)
         await TestSupport.waitUntil { state.isExpanded }
 
         state.open(.spotify)
@@ -488,7 +511,7 @@ final class WindowingTests: XCTestCase {
         let state = makeState()
         var pinChanges: [Bool] = []
         state.pinnedDidChange = { pinChanges.append($0) }
-        movePointer(to: header(.clipboard, of: state), state)
+        movePointer(to: header(.files, of: state), state)
         await TestSupport.waitUntil { state.isExpanded }
 
         // The user clicked the search field while peeking, then moved the pointer away to type.
@@ -507,7 +530,7 @@ final class WindowingTests: XCTestCase {
 
     func testAPeekSwitchesToTheModuleUnderThePointer() async {
         let state = makeState()
-        movePointer(to: header(.clipboard, of: state), state)
+        movePointer(to: header(.files, of: state), state)
         await TestSupport.waitUntil { state.isExpanded }
 
         let body = state.currentBody
@@ -523,7 +546,7 @@ final class WindowingTests: XCTestCase {
     }
 
     func testALiveTimerFillsBothSidesOfTheCollapsedIsland() async {
-        let state = makeState(tab: .clipboard)
+        let state = makeState(tab: .files)
         state.liveModule = { .timer }
         movePointer(to: header(.spotify, of: state), state)
         await TestSupport.waitUntil { state.isExpanded }
@@ -539,7 +562,7 @@ final class WindowingTests: XCTestCase {
     }
 
     func testPresentingOpensWithoutTakingFocus() async {
-        let state = makeState(tab: .clipboard)
+        let state = makeState(tab: .files)
         state.present(.timer)
         XCTAssertTrue(state.isExpanded)
         XCTAssertFalse(state.isPinned, "a finished timer must not take keyboard focus from what the user is typing in")
@@ -557,6 +580,51 @@ final class WindowingTests: XCTestCase {
         XCTAssertFalse(state.isExpanded)
     }
 
+    func testARecordingHoldsAPeekOpenOnItsTab() async {
+        let state = makeState(tab: .voice)
+        var recording = true
+        state.holdsOpen = { recording }
+        state.peek(.voice)
+        let body = state.currentBody
+
+        // Resting on another module's slot would switch a peek; leaving would close it. Neither may while recording.
+        let headerY = body.maxY - state.placement.collapsed.height / 2
+        movePointer(to: CGPoint(x: body.minX + DesignTokens.headerSlotInset + DesignTokens.headerSlotWidth / 2, y: headerY), state)
+        await settle()
+        XCTAssertEqual(state.selectedTab, .voice, "the pointer must not switch away from a recording")
+        movePointer(to: farAway, state)
+        await settle()
+        XCTAssertTrue(state.isExpanded, "the pointer leaving must not close a recording")
+
+        // Escape still closes it, and once recording stops hover works as before.
+        state.collapse()
+        XCTAssertFalse(state.isExpanded)
+        recording = false
+        state.peek(.voice)
+        movePointer(to: CGPoint(x: state.currentBody.midX, y: state.currentBody.midY), state)
+        movePointer(to: farAway, state)
+        await TestSupport.waitUntil { !state.isExpanded }
+        XCTAssertFalse(state.isExpanded)
+    }
+
+    func testTabCyclesThroughTheModulesInDockOrder() {
+        let state = makeState(tab: .files)
+        state.cycleModule(forward: true)
+        XCTAssertFalse(state.isExpanded, "nothing to cycle while collapsed")
+        XCTAssertEqual(state.selectedTab, .files)
+
+        state.open(.files)
+        var seen: [IslandTab] = []
+        for _ in IslandTab.allCases {
+            state.cycleModule(forward: true)
+            seen.append(state.selectedTab)
+        }
+        XCTAssertEqual(seen, [.timer, .voice, .spotify, .files], "Tab walks the dock left to right and wraps")
+        state.cycleModule(forward: false)
+        XCTAssertEqual(state.selectedTab, .spotify, "Shift-Tab goes back, wrapping from the first to the last")
+        XCTAssertTrue(state.isPinned)
+    }
+
     func testPinDoesNothingWhileCollapsed() {
         let state = makeState()
         state.pin()
@@ -566,7 +634,7 @@ final class WindowingTests: XCTestCase {
 
     func testDismissingUnderThePointerDoesNotInstantlyPeekAgain() async {
         let state = makeState()
-        state.open(.clipboard)
+        state.open(.files)
         // Escape is pressed while the pointer rests on the capsule itself.
         let onCapsule = CGPoint(x: state.placement.collapsed.minX + 20, y: state.placement.collapsed.midY)
         pointer = onCapsule
@@ -584,7 +652,7 @@ final class WindowingTests: XCTestCase {
 
     func testDismissingWithThePointerElsewhereLeavesHoverArmed() async {
         let state = makeState()
-        state.open(.clipboard)
+        state.open(.files)
         pointer = farAway
         state.collapse()
 
@@ -598,8 +666,8 @@ final class WindowingTests: XCTestCase {
         var changes: [Bool] = []
         state.expansionDidChange = { changes.append($0) }
 
-        movePointer(to: header(.clipboard, of: state), state)
-        state.open(.clipboard)
+        movePointer(to: header(.files, of: state), state)
+        state.open(.files)
         await settle()
         XCTAssertEqual(changes, [true])
         XCTAssertTrue(state.isPinned)
@@ -608,7 +676,7 @@ final class WindowingTests: XCTestCase {
     func testAStreamOfMoveEventsDoesNotKeepRestartingTheDwell() async {
         let state = makeState()
         state.hoverOpenDelay = .milliseconds(120)
-        let start = header(.clipboard, of: state)
+        let start = header(.files, of: state)
         // Events arrive faster than the dwell time for longer than the dwell time, as a moving pointer sends them.
         for step in 0..<12 {
             movePointer(to: CGPoint(x: start.x + CGFloat(step % 3), y: start.y), state)
@@ -619,8 +687,23 @@ final class WindowingTests: XCTestCase {
 
     func testLastUsedTabPersistsAcrossLaunches() throws {
         let preferences = TestSupport.preferences(for: self)
-        XCTAssertEqual(preferences.lastTab, .clipboard)
+        XCTAssertEqual(preferences.lastTab, .files)
         preferences.lastTab = .spotify
         XCTAssertEqual(Preferences(defaults: preferences.defaults).lastTab, .spotify)
+    }
+}
+
+@MainActor
+final class PanePagerTests: XCTestCase {
+    /// The anchor lines pane i's leading edge up with the view's: offset = anchor × (n·w − w) = i·w.
+    func testTheStartingAnchorLandsOnTheSelectedPane() {
+        let width: CGFloat = 420
+        for count in 1...4 {
+            for index in 0..<count {
+                let anchor = PanePager<EmptyView>.anchor(for: index, of: count)
+                XCTAssertEqual(anchor.x * (CGFloat(count) * width - width), CGFloat(index) * width, accuracy: 0.001, "pane \(index) of \(count)")
+                XCTAssertEqual(anchor.y, 0)
+            }
+        }
     }
 }

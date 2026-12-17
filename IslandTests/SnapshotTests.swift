@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 import XCTest
 @testable import Island
@@ -10,24 +11,31 @@ import XCTest
 /// `ISLAND_SNAPSHOT_DIR` is set (see `./frieren.sh screenshots`), also written there as PNGs.
 @MainActor
 final class SnapshotTests: XCTestCase {
-    private func render(_ name: String, arguments: [String], expand tab: IslandTab? = nil) async throws {
-        let environment = try AppEnvironment(configuration: LaunchConfiguration(arguments: ["--ui-testing"] + arguments))
+    private func render(
+        _ name: String, arguments: [String], expand tab: IslandTab? = nil, pane: Int = 0,
+        setUp: (AppEnvironment) async throws -> Void = { _ in }
+    ) async throws {
+        let environment = try TestSupport.environment(["--ui-testing"] + arguments, for: self)
         await environment.prepare()
+        try await setUp(environment)
         await environment.spotify.refresh()
-        // The needs-permission scenario is reached by a poll, which the snapshot must not wait on a timer for.
-        await (environment.clipboardMonitor as? PollingClipboardMonitor)?.poll()
+        environment.state.panes[.files] = pane
         if let tab { environment.state.open(tab) }
 
         // The island's body as shown, plus the margin its shadow and notch flare are drawn in.
         let body = environment.state.currentBody
         let margin = DesignTokens.shadowPadding
         let size = CGSize(width: body.width + 2 * margin, height: body.height + margin)
-        let content = IslandRootView(state: environment.state, clipboard: environment.clipboard, spotify: environment.spotify, timer: environment.timer)
+        let content = IslandRootView(state: environment.state, files: environment.files, gifs: environment.gifs, spotify: environment.spotify, timer: environment.timer, voice: environment.voice, showsVoiceGlow: false)
             .frame(width: size.width, height: size.height)
             // A mid-grey backdrop shows the island's outline, which a black one would hide.
             .background(Color(white: 0.55))
 
-        let hostingView = NSHostingView(rootView: content)
+        try await capture(name, view: content, size: size)
+    }
+
+    private func capture(_ name: String, view: some View, size: CGSize) async throws {
+        let hostingView = NSHostingView(rootView: view)
         hostingView.frame = CGRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: hostingView.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = hostingView
@@ -77,12 +85,12 @@ final class SnapshotTests: XCTestCase {
 
     // MARK: Tabs
 
-    func testClipboardTab() async throws {
-        try await render("clipboard-notchless", arguments: demo(.notchless), expand: .clipboard)
+    func testFilesTab() async throws {
+        try await render("files-notchless", arguments: demo(.notchless), expand: .files)
     }
 
-    func testClipboardTabBesideNotch() async throws {
-        try await render("clipboard-notched", arguments: demo(.notched), expand: .clipboard)
+    func testFilesTabBesideNotch() async throws {
+        try await render("files-notched", arguments: demo(.notched), expand: .files)
     }
 
     func testSpotifyTab() async throws {
@@ -99,24 +107,30 @@ final class SnapshotTests: XCTestCase {
 
     // MARK: Empty and error states
 
-    func testClipboardOnboarding() async throws {
-        try await render("clipboard-onboarding", arguments: ["--simulate-display=notchless"], expand: .clipboard)
+    func testGIFsPane() async throws {
+        try await render("gifs-notchless", arguments: demo(.notchless), expand: .files, pane: 1)
     }
 
-    func testClipboardEmpty() async throws {
-        try await render("clipboard-empty", arguments: demo(.notchless, "--demo-clipboard=empty"), expand: .clipboard)
+    func testGIFsPaneBesideNotch() async throws {
+        try await render("gifs-notched", arguments: demo(.notched), expand: .files, pane: 1)
     }
 
-    func testClipboardPaused() async throws {
-        try await render("clipboard-paused", arguments: demo(.notchless, "--demo-clipboard=paused"), expand: .clipboard)
+    func testGIFsPaneRefusingAFile() async throws {
+        try await render("gifs-refused", arguments: demo(.notchless), expand: .files, pane: 1) { environment in
+            let folder = TestSupport.temporaryDirectory(for: self)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("quarterly-report.pdf")
+            try Data("x".utf8).write(to: file)
+            await environment.gifs.add([file])
+        }
     }
 
-    func testClipboardNeedsPermission() async throws {
-        try await render("clipboard-needs-permission", arguments: demo(.notchless, "--demo-clipboard=needs-permission"), expand: .clipboard)
+    func testGIFsEmpty() async throws {
+        try await render("gifs-empty", arguments: ["--simulate-display=notchless"], expand: .files, pane: 1)
     }
 
-    func testClipboardDenied() async throws {
-        try await render("clipboard-denied", arguments: demo(.notchless, "--demo-clipboard=denied"), expand: .clipboard)
+    func testFilesEmpty() async throws {
+        try await render("files-empty", arguments: ["--simulate-display=notchless"], expand: .files)
     }
 
     func testSpotifyNotRunning() async throws {
@@ -167,5 +181,53 @@ final class SnapshotTests: XCTestCase {
 
     func testCollapsedTimerBesideNotch() async throws {
         try await render("collapsed-timer-notched", arguments: demo(.notched, "--demo-timer=running"))
+    }
+
+    // MARK: Voice
+
+    func testVoiceShortcutSettings() async throws {
+        let environment = try TestSupport.environment(["--ui-testing"], for: self)
+        let view = SettingsView(environment: environment)
+        let size = NSHostingView(rootView: view).fittingSize
+        try await capture("voice-shortcut-settings", view: view, size: size)
+    }
+
+    func testVoiceFnPermissionSettings() async throws {
+        let environment = try TestSupport.environment(["--ui-testing"], for: self)
+        environment.voiceShortcuts.setShortcut(.fnAlone)
+        environment.voiceShortcuts.setEnabled(true)
+        let view = SettingsView(environment: environment)
+        let size = NSHostingView(rootView: view).fittingSize
+        try await capture("voice-fn-permission-settings", view: view, size: size)
+    }
+
+    func testVoiceNotes() async throws {
+        try await render("voice-notes", arguments: demo(.notchless), expand: .voice)
+    }
+
+    func testVoiceNotesBesideNotch() async throws {
+        try await render("voice-notes-notched", arguments: demo(.notched), expand: .voice)
+    }
+
+    func testVoiceEmpty() async throws {
+        try await render("voice-empty", arguments: demo(.notchless, "--demo-voice=empty"), expand: .voice) {
+            $0.voice.autoCopiesNotes = false
+        }
+    }
+
+    func testVoiceNeedsModel() async throws {
+        try await render("voice-needs-model", arguments: demo(.notchless, "--demo-voice=needs-model"), expand: .voice)
+    }
+
+    func testVoiceRecording() async throws {
+        try await render("voice-recording", arguments: demo(.notchless, "--demo-voice=recording"), expand: .voice)
+    }
+
+    func testVoiceTranscribing() async throws {
+        try await render("voice-transcribing", arguments: demo(.notchless, "--demo-voice=transcribing"), expand: .voice)
+    }
+
+    func testCollapsedVoiceRecordingBesideNotch() async throws {
+        try await render("collapsed-voice-notched", arguments: demo(.notched, "--demo-voice=recording"))
     }
 }

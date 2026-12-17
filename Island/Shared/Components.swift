@@ -48,20 +48,22 @@ struct PillButtonStyle: ButtonStyle {
     }
 
     var kind: Kind = .normal
+    var tint: Color? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        PillBody(kind: kind, configuration: configuration)
+        PillBody(kind: kind, tint: tint, configuration: configuration)
     }
 
     private struct PillBody: View {
         let kind: Kind
+        let tint: Color?
         let configuration: Configuration
         @State private var isHovered = false
 
         var body: some View {
             configuration.label
                 .font(.islandLabel)
-                .foregroundStyle(foreground)
+                .foregroundStyle(tint ?? foreground)
                 .padding(.horizontal, 10)
                 .frame(height: 24)
                 .background(Capsule().fill(fill))

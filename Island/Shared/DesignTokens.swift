@@ -13,6 +13,8 @@ enum DesignTokens {
     /// Selected, pressed and filled controls.
     static let surfaceStrong = Color.white.opacity(0.14)
     static let hairline = Color.white.opacity(0.09)
+    /// Laid over a picture so a mark or a button on it stays readable.
+    static let scrim = Color.black.opacity(0.6)
 
     // Contrast on black: 0.66 is about 8:1 and 0.52 about 5.6:1, both above WCAG AA for small text.
     static let textPrimary = Color.white.opacity(0.96)
@@ -27,6 +29,8 @@ enum DesignTokens {
     static let danger = Color(red: 1.0, green: 0.45, blue: 0.42)
     /// A running timer: its ring, countdown and progress stroke. Nothing else is orange.
     static let timer = Color(red: 1.0, green: 0.624, blue: 0.039)
+    /// A voice note being recorded: the header's mic and the elapsed time. Nothing else is this red.
+    static let recording = Color(red: 1.0, green: 0.27, blue: 0.23)
 
     // MARK: Geometry
 
@@ -42,26 +46,41 @@ enum DesignTokens {
     /// The header's module buttons: each slot is this wide, and the first starts this far in from the island's edge.
     static let headerSlotWidth: CGFloat = 32
     static let headerSlotInset: CGFloat = 12
+    /// The row under a module with more than one pane: a pill naming the pane on show, a dot for each other one.
+    static let paneDotsHeight: CGFloat = 26
+    /// The GIF grid: square cells, this many to a row, this far apart.
+    static let gifColumns = 5
+    static let gifSpacing: CGFloat = 6
+    /// A picture grows this much inside its frame while the pointer is on it.
+    static let hoverZoom: CGFloat = 1.03
+    /// Status glyphs: a notice's mark and a badge on an icon, and the mark that confirms a copy.
+    static let noticeGlyph: CGFloat = 10
+    static let badgeGlyph: CGFloat = 8
+    static let confirmGlyph: CGFloat = 16
+    /// File icons in a row.
+    static let fileIcon: CGFloat = 18
+    /// The voice glow's lit squares, in points. Small enough to read as fine grain, big enough to read as pixels.
+    static let voicePixel: CGFloat = 2
     /// Transparent margin around the island so its shadow is not clipped by the window.
     static let shadowPadding: CGFloat = 28
 
     // MARK: Motion
 
     /// Opening: quick, with a little life at the end.
-    static let open = Animation.spring(response: 0.3, dampingFraction: 0.8)
+    static let open = Animation.spring(response: 0.2, dampingFraction: 0.82)
     /// Closing and changing tab: quicker, and it settles without bouncing.
-    static let close = Animation.spring(response: 0.22, dampingFraction: 1)
+    static let close = Animation.spring(response: 0.15, dampingFraction: 1)
     /// Hover fills and presses.
     static let quick = Animation.easeOut(duration: 0.12)
 }
 
-/// The type scale. Seven steps; nothing in the island sets a size outside it.
+/// The type scale. Six steps; nothing in the island sets a size outside it.
 extension Font {
     /// The timer's countdown. Its digits are monospaced, so the line holds still as it counts.
     static let islandDisplay = Font.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit()
     /// Track titles and state headlines.
     static let islandTitle = Font.system(size: 15, weight: .semibold)
-    /// Clipboard entries, the search field, artist names.
+    /// File names, artist names.
     static let islandBody = Font.system(size: 13)
     /// Tabs, buttons and status lines.
     static let islandLabel = Font.system(size: 12, weight: .medium)
@@ -69,6 +88,4 @@ extension Font {
     static let islandFootnote = Font.system(size: 12)
     /// Times, album names and other secondary detail.
     static let islandCaption = Font.system(size: 11)
-    /// Section headers, set in capitals.
-    static let islandMicro = Font.system(size: 10, weight: .semibold)
 }

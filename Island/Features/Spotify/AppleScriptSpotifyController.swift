@@ -155,7 +155,7 @@ actor AppleScriptSpotifyController: SpotifyControlling {
 
         let fields = text.components(separatedBy: "\u{1F}")
         guard fields.count >= 3, let state = playerState(fields[0]) else {
-            throw SpotifyError.failed("Spotify sent a reply Island didn't understand.")
+            throw SpotifyError.failed("Spotify sent a reply Charm Notch didn't understand.")
         }
 
         var track: SpotifyTrack?

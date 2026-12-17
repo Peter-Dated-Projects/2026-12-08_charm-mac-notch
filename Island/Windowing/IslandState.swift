@@ -3,16 +3,18 @@ import Observation
 
 /// The island's modules, in the order the header shows them.
 enum IslandTab: String, CaseIterable, Identifiable {
-    case clipboard
+    case files
     case timer
+    case voice
     case spotify
 
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .clipboard: "Clipboard"
+        case .files: "Files"
         case .timer: "Timer"
+        case .voice: "Voice"
         case .spotify: "Spotify"
         }
     }
@@ -65,6 +67,8 @@ final class IslandState {
     private(set) var selectedTab: IslandTab
     var placement: IslandPlacement
     var modules = ModuleArrangement()
+    /// Which pane each module with more than one is showing, by index. Kept while the app runs.
+    var panes: [IslandTab: Int] = [:]
     /// True while content is editing something Escape should end first, such as a selected timer segment.
     /// Escape then goes to the content, and only the next one closes the island.
     @ObservationIgnored var contentTakesEscape = false
@@ -83,6 +87,9 @@ final class IslandState {
     /// The module with something going on that the collapsed island shows across both sides, if any.
     /// Opening the island without aiming at a module goes there.
     @ObservationIgnored var liveModule: () -> IslandTab? = { nil }
+    /// True while something on show must not be closed or switched away from by the pointer, such as a voice note
+    /// being recorded. Clicks, Escape and Tab still work.
+    @ObservationIgnored var holdsOpen: () -> Bool = { false }
 
     /// What the pointer's position is about to cause, once its delay has passed.
     private enum HoverIntent: Equatable {
@@ -98,7 +105,7 @@ final class IslandState {
     /// Set while a presented island waits for the user: the pointer leaving cannot close what it never reached.
     @ObservationIgnored private var holdsUntilPointerArrives = false
 
-    init(selectedTab: IslandTab = .clipboard, placement: IslandPlacement) {
+    init(selectedTab: IslandTab = .files, placement: IslandPlacement) {
         self.selectedTab = selectedTab
         self.placement = placement
     }
@@ -141,6 +148,16 @@ final class IslandState {
         setExpanded(true)
     }
 
+    /// Something is being dragged onto the island: opens a peek on `tab`, as if the pointer had come to rest
+    /// there. Like any peek it closes once the pointer moves away, and a pinned island just switches tab.
+    func peek(_ tab: IslandTab) {
+        cancelHover()
+        ignoresHoverUntilExit = false
+        holdsUntilPointerArrives = false
+        select(tab)
+        setExpanded(true)
+    }
+
     /// Escape, a click outside, or Hide Island.
     func collapse() {
         cancelHover()
@@ -148,6 +165,14 @@ final class IslandState {
         ignoresHoverUntilExit = placement.collapsed.contains(pointerLocation())
         setPinned(false)
         setExpanded(false)
+    }
+
+    /// Tab and Shift-Tab while the island has keyboard focus: the next or previous module in the dock, wrapping.
+    func cycleModule(forward: Bool) {
+        guard isExpanded else { return }
+        let modules = IslandTab.allCases
+        let index = modules.firstIndex(of: selectedTab) ?? 0
+        select(modules[(index + (forward ? 1 : modules.count - 1)) % modules.count])
     }
 
     /// Keyboard focus moved into the island (the user clicked the search field), so a peek becomes pinned.
@@ -186,8 +211,8 @@ final class IslandState {
         guard isExpanded else {
             return body.contains(point) && !ignoresHoverUntilExit ? .open : nil
         }
-        // A pinned island is driven by clicks alone.
-        guard !isPinned else { return nil }
+        // A pinned island is driven by clicks alone, and so is one holding open for a recording.
+        guard !isPinned, !holdsOpen() else { return nil }
         guard body.contains(point) else { return holdsUntilPointerArrives ? nil : .close }
         if let slot = placement.headerSlot(at: point, in: body),
            let tab = modules.module(on: slot.side, slot: slot.index),

@@ -4,11 +4,16 @@ import Foundation
 @MainActor
 final class Preferences {
     enum Key {
-        static let captureMode = "clipboard.captureMode"
         static let lastTab = "island.lastTab"
         static let topInset = "island.topInset"
         static let showsMenuBarIcon = "app.showsMenuBarIcon"
         static let timerLength = "timer.length"
+        static let voiceAutoCopy = "voice.autoCopy"
+        static let voiceAutoPaste = "voice.autoPaste"
+        static let voiceInputDevice = "voice.inputDevice"
+        static let voiceOpensDuringTranscription = "voice.opensDuringTranscription"
+        static let voiceShortcutEnabled = "voice.shortcutEnabled"
+        static let voiceShortcut = "voice.shortcut"
     }
 
     /// Demo and test launches get a throwaway store, so they never see or change the user's real settings.
@@ -25,17 +30,14 @@ final class Preferences {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        defaults.register(defaults: [Key.topInset: Self.defaultTopInset, Key.showsMenuBarIcon: true, Key.timerLength: 300.0])
-    }
-
-    /// Capture is opt-in, so an unset value means off.
-    var captureMode: CaptureMode {
-        get { defaults.string(forKey: Key.captureMode).flatMap(CaptureMode.init(rawValue:)) ?? .off }
-        set { defaults.set(newValue.rawValue, forKey: Key.captureMode) }
+        defaults.register(defaults: [
+            Key.topInset: Self.defaultTopInset, Key.showsMenuBarIcon: true, Key.timerLength: 300.0,
+            Key.voiceAutoCopy: true, Key.voiceOpensDuringTranscription: true
+        ])
     }
 
     var lastTab: IslandTab {
-        get { defaults.string(forKey: Key.lastTab).flatMap(IslandTab.init(rawValue:)) ?? .clipboard }
+        get { defaults.string(forKey: Key.lastTab).flatMap(IslandTab.init(rawValue:)) ?? .files }
         set { defaults.set(newValue.rawValue, forKey: Key.lastTab) }
     }
 
@@ -48,6 +50,42 @@ final class Preferences {
     var timerLength: TimeInterval {
         get { defaults.double(forKey: Key.timerLength) }
         set { defaults.set(newValue, forKey: Key.timerLength) }
+    }
+
+    var voiceAutoCopy: Bool {
+        get { defaults.bool(forKey: Key.voiceAutoCopy) }
+        set { defaults.set(newValue, forKey: Key.voiceAutoCopy) }
+    }
+
+    var voiceAutoPaste: Bool {
+        get { defaults.bool(forKey: Key.voiceAutoPaste) }
+        set { defaults.set(newValue, forKey: Key.voiceAutoPaste) }
+    }
+
+    /// The chosen microphone's Core Audio UID; nil follows the system default.
+    var voiceInputDevice: String? {
+        get { defaults.string(forKey: Key.voiceInputDevice) }
+        set { defaults.set(newValue, forKey: Key.voiceInputDevice) }
+    }
+
+    var voiceOpensDuringTranscription: Bool {
+        get { defaults.bool(forKey: Key.voiceOpensDuringTranscription) }
+        set { defaults.set(newValue, forKey: Key.voiceOpensDuringTranscription) }
+    }
+
+    var voiceShortcutEnabled: Bool {
+        get { defaults.bool(forKey: Key.voiceShortcutEnabled) }
+        set { defaults.set(newValue, forKey: Key.voiceShortcutEnabled) }
+    }
+
+    var voiceShortcut: GlobalShortcut {
+        get {
+            guard let data = defaults.data(forKey: Key.voiceShortcut),
+                  let shortcut = try? JSONDecoder().decode(GlobalShortcut.self, from: data),
+                  shortcut.isSupported else { return .voiceDefault }
+            return shortcut
+        }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Key.voiceShortcut) }
     }
 
     /// Gap below the menu bar for a floating capsule, in points.

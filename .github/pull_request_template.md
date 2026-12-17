@@ -19,7 +19,7 @@ comments; write "None" rather than leaving one out.
 ## Releasing
 
 <!-- Anything a release needs: a version bump, a new permission or entitlement,
-     a change to stored data (SwiftData model), README or privacy policy updates. -->
+     a change to stored data (the Files folder layout), README or privacy policy updates. -->
 
 ## Risk
 

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon.icns</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.charm.Island</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>charmnotch</string>
+			</array>
+		</dict>
+	</array>
+	<key>CharmUpdatePublicKey</key>
+	<string>wRtEiAg9XJcI2f1OgTKw94iONLmVIOZ7WAWxfdvPeN8=</string>
+	<key>CharmUpdateRepository</key>
+	<string>Peter-Dated-Projects/2026-12-13_charm-notch-releases</string>
+</dict>
+</plist>

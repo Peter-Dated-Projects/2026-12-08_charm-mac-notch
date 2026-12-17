@@ -4,15 +4,19 @@ import AppKit
 /// through its `isInserted` binding put SwiftUI into an endless main-menu rebuild as soon as the island took
 /// keyboard focus, pinning a CPU core.
 @MainActor
-final class StatusItemController: NSObject {
+final class StatusItemController: NSObject, NSMenuDelegate {
     private let preferences: Preferences
+    private let updater: AppUpdater?
+    private let installItem = NSMenuItem(title: "", action: #selector(installUpdate), keyEquivalent: "")
     private let showIsland: () -> Void
     private let hideIsland: () -> Void
     private let openSettings: () -> Void
     private var statusItem: NSStatusItem?
 
-    init(preferences: Preferences, showIsland: @escaping () -> Void, hideIsland: @escaping () -> Void, openSettings: @escaping () -> Void) {
+    init(preferences: Preferences, updater: AppUpdater?, showIsland: @escaping () -> Void, hideIsland: @escaping () -> Void,
+         openSettings: @escaping () -> Void) {
         self.preferences = preferences
+        self.updater = updater
         self.showIsland = showIsland
         self.hideIsland = hideIsland
         self.openSettings = openSettings
@@ -27,20 +31,26 @@ final class StatusItemController: NSObject {
         }
         guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "capsule.tophalf.filled", accessibilityDescription: "Island")
-        item.button?.setAccessibilityTitle("Island")
+        item.button?.image = NSImage(systemSymbolName: "capsule.tophalf.filled", accessibilityDescription: "Charm Notch")
+        item.button?.setAccessibilityTitle("Charm Notch")
         item.menu = makeMenu()
         statusItem = item
     }
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(item("Show Island", #selector(show)))
-        menu.addItem(item("Hide Island", #selector(hide)))
+        menu.addItem(item("Show Charm Notch", #selector(show)))
+        menu.addItem(item("Hide Charm Notch", #selector(hide)))
         menu.addItem(.separator())
         menu.addItem(item("Settings…", #selector(settings), key: ","))
+        if updater != nil {
+            installItem.target = self
+            menu.addItem(installItem)
+            menu.addItem(item("Check for Updates…", #selector(checkForUpdates)))
+            menu.delegate = self
+        }
         menu.addItem(.separator())
-        menu.addItem(item("Quit Island", #selector(quit), key: "q"))
+        menu.addItem(item("Quit Charm Notch", #selector(quit), key: "q"))
         return menu
     }
 
@@ -54,4 +64,17 @@ final class StatusItemController: NSObject {
     @objc private func hide() { hideIsland() }
     @objc private func settings() { openSettings() }
     @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func installUpdate() { updater?.install() }
+
+    /// Settings shows the result.
+    @objc private func checkForUpdates() {
+        openSettings()
+        Task { await updater?.check() }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard case .ready(let title) = updater?.status else { return installItem.isHidden = true }
+        installItem.title = "Install Update \(title) and Relaunch"
+        installItem.isHidden = false
+    }
 }

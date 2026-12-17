@@ -1,15 +1,9 @@
 import Foundation
-import SwiftData
 import XCTest
 @testable import Island
 
 @MainActor
 enum TestSupport {
-    /// A fresh, empty, in-memory history store.
-    static func repository() throws -> SwiftDataClipboardRepository {
-        SwiftDataClipboardRepository(modelContainer: try PersistenceContainer.make(inMemory: true))
-    }
-
     /// Preferences backed by a throwaway suite, removed when the test finishes.
     static func preferences(for testCase: XCTestCase) -> Preferences {
         let suiteName = "island.tests.\(UUID().uuidString)"
@@ -18,8 +12,21 @@ enum TestSupport {
         return Preferences(defaults: defaults)
     }
 
-    static func clip(_ text: String, file: StaticString = #filePath, line: UInt = #line) throws -> CapturedClip {
-        try XCTUnwrap(CapturedClip(text), "expected capturable text", file: file, line: line)
+    /// A test or demo environment. Its throwaway Files folder is deleted when the test finishes.
+    static func environment(_ arguments: [String], for testCase: XCTestCase) throws -> AppEnvironment {
+        let environment = try AppEnvironment(configuration: LaunchConfiguration(arguments: arguments, environment: ProcessInfo.processInfo.environment))
+        // Files and GIFs share one throwaway folder; test launches never get the real ones.
+        let folder = environment.files.directory.deletingLastPathComponent()
+        precondition(folder.path.hasPrefix(FileManager.default.temporaryDirectory.path), "tests must use a throwaway folder")
+        testCase.addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return environment
+    }
+
+    /// A fresh, empty folder, deleted when the test finishes.
+    static func temporaryDirectory(for testCase: XCTestCase) -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("island.tests.\(UUID().uuidString)", isDirectory: true)
+        testCase.addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
     }
 
     /// Polls until `condition` holds, for state that settles on another task.

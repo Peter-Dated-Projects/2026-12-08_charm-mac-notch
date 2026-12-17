@@ -15,7 +15,7 @@ final class TimerStore {
 
     /// Up to 23 hours 59 minutes. Zero is allowed while the user is part-way through typing a length; it just
     /// can't be started.
-    static let lengthRange: ClosedRange<TimeInterval> = 0...(23 * 3600 + 59 * 60)
+    nonisolated static let lengthRange: ClosedRange<TimeInterval> = 0...(23 * 3600 + 59 * 60)
     /// Preset lengths, in minutes.
     static let presets = [1, 5, 10, 25]
 

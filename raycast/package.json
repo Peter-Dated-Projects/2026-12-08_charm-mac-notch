@@ -1,0 +1,77 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "charm-notch",
+  "title": "Charm Notch",
+  "description": "Open your kept files, run the timer and control Spotify in Charm Notch.",
+  "icon": "icon.png",
+  "author": "petthepotat",
+  "categories": ["Productivity"],
+  "license": "UNLICENSED",
+  "private": true,
+  "platforms": ["macOS"],
+  "commands": [
+    {
+      "name": "charm-notch",
+      "title": "Charm Notch",
+      "subtitle": "All Commands",
+      "description": "Every Charm Notch action in one list.",
+      "mode": "view"
+    },
+    {
+      "name": "files",
+      "title": "Files",
+      "subtitle": "Charm Notch",
+      "description": "Open Charm Notch on the files you've dropped onto it.",
+      "mode": "no-view"
+    },
+    {
+      "name": "start-timer",
+      "title": "Start Timer",
+      "subtitle": "Charm Notch",
+      "description": "Start Charm Notch's timer. Leave the minutes empty to use the length it remembers.",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "minutes",
+          "placeholder": "Minutes",
+          "type": "text",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "spotify-play-pause",
+      "title": "Play or Pause Spotify",
+      "subtitle": "Charm Notch",
+      "description": "Play or pause Spotify through Charm Notch. Does nothing if Spotify isn't open.",
+      "mode": "no-view"
+    },
+    {
+      "name": "spotify-next",
+      "title": "Next Track",
+      "subtitle": "Charm Notch",
+      "description": "Skip to the next Spotify track through Charm Notch.",
+      "mode": "no-view"
+    },
+    {
+      "name": "spotify-previous",
+      "title": "Previous Track",
+      "subtitle": "Charm Notch",
+      "description": "Go back to the previous Spotify track through Charm Notch.",
+      "mode": "no-view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^2.16.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.8.0"
+  },
+  "scripts": {
+    "build": "ray build -e dist",
+    "dev": "ray develop",
+    "test": "node --test --experimental-strip-types src/*.test.ts"
+  }
+}

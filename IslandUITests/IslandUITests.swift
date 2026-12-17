@@ -2,8 +2,8 @@ import XCTest
 
 /// End-to-end checks of the island's interaction model.
 ///
-/// Every launch passes `--ui-testing`, which replaces the pasteboard and Spotify adapters with fakes, uses
-/// in-memory storage and throwaway preferences. Nothing here reads the real clipboard or controls real Spotify.
+/// Every launch passes `--ui-testing`, which replaces the Spotify adapter with a fake and uses a throwaway Files
+/// folder and throwaway preferences. Nothing here touches the user's kept files or controls real Spotify.
 /// Screenshots are attached to the test results (see README, "Screenshots").
 final class IslandUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -24,7 +24,7 @@ final class IslandUITests: XCTestCase {
         app.launchArguments = ["--ui-testing", "--simulate-display=\(display)"] + arguments
         app.launch()
         self.app = app
-        XCTAssertTrue(element("island.clipboard").waitForExistence(timeout: 10), "the island did not appear")
+        XCTAssertTrue(element("island.files").waitForExistence(timeout: 10), "the island did not appear")
     }
 
     private func launchDemo(display: String = "notchless", _ arguments: String...) {
@@ -32,7 +32,7 @@ final class IslandUITests: XCTestCase {
         app.launchArguments = ["--ui-testing", "--demo-data", "--simulate-display=\(display)"] + arguments
         app.launch()
         self.app = app
-        XCTAssertTrue(element("island.clipboard").waitForExistence(timeout: 10), "the island did not appear")
+        XCTAssertTrue(element("island.files").waitForExistence(timeout: 10), "the island did not appear")
     }
 
     private func element(_ identifier: String) -> XCUIElement {
@@ -45,7 +45,7 @@ final class IslandUITests: XCTestCase {
 
     /// The neutral area's label is the island's own report of its state.
     private func assertExpanded(_ expanded: Bool, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
-        let label = expanded ? "Collapse Island" : "Expand Island"
+        let label = expanded ? "Collapse Charm Notch" : "Expand Charm Notch"
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element("island.neutral"))
         let result = XCTWaiter.wait(for: [expectation], timeout: 5)
         XCTAssertEqual(result, .completed, "expected the island to be \(expanded ? "expanded" : "collapsed"). \(message)", file: file, line: line)
@@ -67,7 +67,7 @@ final class IslandUITests: XCTestCase {
     }
 
     private var statusItem: XCUIElement {
-        let named = app.menuBars.statusItems["Island"]
+        let named = app.menuBars.statusItems["Charm Notch"]
         return named.exists ? named : app.statusItems.firstMatch
     }
 
@@ -76,28 +76,28 @@ final class IslandUITests: XCTestCase {
     func testCollapsedCapsuleShowsBothAreasWithDemoData() {
         launchDemo()
         assertExpanded(false)
-        XCTAssertEqual(element("island.clipboard").label, "Clipboard, 8 items")
+        XCTAssertEqual(element("island.files").label, "Files, 5 files")
         XCTAssertEqual(element("island.spotify").label, "Spotify, playing Midnight Harbor")
-        XCTAssertFalse(element("clipboard.search").exists)
+        XCTAssertFalse(element("files.row").exists)
         attachScreenshot("collapsed-notchless")
     }
 
     func testCollapsedCapsuleShowsNeutralStatesWithoutData() {
         launch()
-        XCTAssertEqual(element("island.clipboard").label, "Clipboard, 0 items")
+        XCTAssertEqual(element("island.files").label, "Files, 0 files")
         XCTAssertEqual(element("island.spotify").label, "Spotify, nothing playing")
         attachScreenshot("collapsed-neutral")
     }
 
     // MARK: Hit targets and tabs
 
-    func testClipboardTargetOpensTheClipboardTab() {
+    func testFilesTargetOpensTheFilesTab() {
         launchDemo()
-        element("island.clipboard").click()
+        element("island.files").click()
         assertExpanded(true)
-        XCTAssertTrue(element("clipboard.search").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("files.row").waitForExistence(timeout: 5))
         XCTAssertFalse(element("spotify.playpause").exists)
-        attachScreenshot("clipboard-tab")
+        attachScreenshot("files-tab-opened")
     }
 
     func testSpotifyTargetOpensTheSpotifyTab() {
@@ -105,19 +105,19 @@ final class IslandUITests: XCTestCase {
         element("island.spotify").click()
         assertExpanded(true)
         XCTAssertTrue(element("spotify.playpause").waitForExistence(timeout: 5))
-        XCTAssertFalse(element("clipboard.search").exists)
+        XCTAssertFalse(element("files.row").exists)
         attachScreenshot("spotify-tab")
     }
 
     func testTabsSwitchWhileExpanded() {
         launchDemo()
-        element("island.clipboard").click()
-        XCTAssertTrue(element("clipboard.search").waitForExistence(timeout: 5))
+        element("island.files").click()
+        XCTAssertTrue(element("files.row").waitForExistence(timeout: 5))
         element("island.spotify").click()
         XCTAssertTrue(element("spotify.playpause").waitForExistence(timeout: 5))
         assertExpanded(true, "switching tabs must not collapse")
-        element("island.clipboard").click()
-        XCTAssertTrue(element("clipboard.search").waitForExistence(timeout: 5))
+        element("island.files").click()
+        XCTAssertTrue(element("files.row").waitForExistence(timeout: 5))
     }
 
     func testNeutralAreaTogglesUsingTheLastUsedTab() {
@@ -170,19 +170,8 @@ final class IslandUITests: XCTestCase {
 
     func testEscapeCollapses() {
         launchDemo()
-        element("island.clipboard").click()
+        element("island.files").click()
         assertExpanded(true)
-        app.typeKey(.escape, modifierFlags: [])
-        assertExpanded(false)
-    }
-
-    func testEscapeCollapsesFromTheSearchField() {
-        launchDemo()
-        element("island.clipboard").click()
-        let search = element("clipboard.search")
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.click()
-        search.typeText("git")
         app.typeKey(.escape, modifierFlags: [])
         assertExpanded(false)
     }
@@ -215,8 +204,8 @@ final class IslandUITests: XCTestCase {
 
     func testAPeekFollowsThePointerToTheOtherTab() {
         launchDemo()
-        element("island.clipboard").hover()
-        XCTAssertTrue(element("clipboard.search").waitForExistence(timeout: 5), "the peek opens on the side that was hovered")
+        element("island.files").hover()
+        XCTAssertTrue(element("files.row").waitForExistence(timeout: 5), "the peek opens on the side that was hovered")
 
         element("island.spotify").hover()
         XCTAssertTrue(element("spotify.playpause").waitForExistence(timeout: 5), "hovering the other tab switches the peek to it")
@@ -227,7 +216,7 @@ final class IslandUITests: XCTestCase {
 
     func testAClickedIslandStaysOpenWhenThePointerLeaves() {
         launchDemo()
-        element("island.clipboard").click()
+        element("island.files").click()
         assertExpanded(true)
         statusItem.hover()
         Thread.sleep(forTimeInterval: 1.5)
@@ -240,7 +229,7 @@ final class IslandUITests: XCTestCase {
         finder.activate()
         XCTAssertTrue(finder.wait(for: .runningForeground, timeout: 5))
 
-        XCTAssertTrue(element("island.clipboard").isHittable, "the island stays on top of other apps")
+        XCTAssertTrue(element("island.files").isHittable, "the island stays on top of other apps")
         XCTAssertNotEqual(app.state, .runningForeground, "showing the island must not activate it")
 
         element("island.spotify").click()
@@ -254,130 +243,75 @@ final class IslandUITests: XCTestCase {
     func testMenuBarHidesAndShowsTheIsland() {
         launchDemo()
         statusItem.click()
-        app.menuItems["Hide Island"].click()
-        XCTAssertTrue(element("island.clipboard").waitForNonExistence(timeout: 5), "Hide Island removes the capsule")
+        app.menuItems["Hide Charm Notch"].click()
+        XCTAssertTrue(element("island.files").waitForNonExistence(timeout: 5), "Hide Charm Notch removes the capsule")
 
         statusItem.click()
-        app.menuItems["Show Island"].click()
-        XCTAssertTrue(element("island.clipboard").waitForExistence(timeout: 5))
+        app.menuItems["Show Charm Notch"].click()
+        XCTAssertTrue(element("island.files").waitForExistence(timeout: 5))
         assertExpanded(false, "showing never expands")
     }
 
     func testMenuBarOffersTheDocumentedActions() {
         launchDemo()
         statusItem.click()
-        for title in ["Show Island", "Hide Island", "Settings…", "Quit Island"] {
+        for title in ["Show Charm Notch", "Hide Charm Notch", "Settings…", "Quit Charm Notch"] {
             XCTAssertTrue(app.menuItems[title].exists, "missing menu item \(title)")
         }
         app.typeKey(.escape, modifierFlags: [])
     }
 
-    // MARK: Clipboard tab
+    // MARK: Files tab
 
-    func testClipboardSearchFiltersHistory() {
+    func testFilesListsKeptFilesAndRemovesOne() {
         launchDemo()
-        element("island.clipboard").click()
-        XCTAssertTrue(element("clipboard.row").waitForExistence(timeout: 5))
-        XCTAssertEqual(elements("clipboard.row").count, 8)
+        element("island.files").click()
+        XCTAssertTrue(element("files.row").waitForExistence(timeout: 5))
+        XCTAssertEqual(elements("files.row").count, 5)
+        wait(for: element("files.summary"), label: "5 files · 2.9 MB")
 
-        let search = element("clipboard.search")
-        search.click()
-        search.typeText("HTTPS")
-        let filtered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: elements("clipboard.row"))
-        XCTAssertEqual(XCTWaiter.wait(for: [filtered], timeout: 5), .completed, "search is case-insensitive and matches both links")
-        attachScreenshot("clipboard-search")
+        // A row's buttons appear once the pointer is on it.
+        element("files.row").hover()
+        element("files.remove").click()
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 4"), object: elements("files.row"))
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed)
+        attachScreenshot("files-tab")
     }
 
-    func testCopyingARowConfirmsAndStaysOpen() {
+    func testRemoveAllAsksFirst() {
         launchDemo()
-        element("island.clipboard").click()
-        let row = element("clipboard.row")
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.click()
-        XCTAssertTrue(element("clipboard.copied").waitForExistence(timeout: 5), "copying shows a visible confirmation")
-        XCTAssertEqual(elements("clipboard.row").count, 8, "copying an entry back does not add a duplicate")
-        attachScreenshot("clipboard-copied")
+        element("island.files").click()
+        XCTAssertTrue(element("files.clear").waitForExistence(timeout: 5))
+
+        element("files.clear").click()
+        XCTAssertTrue(element("files.clear.confirm").waitForExistence(timeout: 5))
+        element("files.clear.cancel").click()
+        XCTAssertEqual(elements("files.row").count, 5, "cancelling keeps everything")
+
+        element("files.clear").click()
+        element("files.clear.confirm").click()
+        XCTAssertTrue(element("files.row").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element("files.add").exists, "the empty state offers Add Files")
+        attachScreenshot("files-empty")
     }
 
-    func testPinUnpinAndDeleteRows() {
+    func testTheGIFsPaneShowsAGridAndRemovesOne() {
         launchDemo()
-        element("island.clipboard").click()
-        XCTAssertTrue(element("clipboard.row").waitForExistence(timeout: 5))
-        // A row says whether it is pinned. Its pin and delete buttons appear once the pointer is on it.
-        let pinnedRows = elements("clipboard.row").matching(NSPredicate(format: "value == %@", "Pinned"))
-        XCTAssertEqual(pinnedRows.count, 2)
+        element("island.files").click()
+        XCTAssertTrue(element("files.row").waitForExistence(timeout: 5))
+        element("pane.gifs").click()
+        XCTAssertTrue(element("gifs.cell").waitForExistence(timeout: 5), "the GIFs dot switches panes")
+        XCTAssertEqual(elements("gifs.cell").count, 7)
+        wait(for: element("gifs.summary"), label: "7 GIFs · 23 KB")
 
-        elements("clipboard.row").element(boundBy: 2).hover()
-        element("clipboard.pin").click()
-        let pinned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 3"), object: pinnedRows)
-        XCTAssertEqual(XCTWaiter.wait(for: [pinned], timeout: 5), .completed)
+        element("gifs.cell").hover()
+        element("gifs.remove").click()
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 6"), object: elements("gifs.cell"))
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed)
+        attachScreenshot("gifs-pane")
 
-        element("clipboard.row").hover()
-        element("clipboard.unpin").click()
-        let unpinned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: pinnedRows)
-        XCTAssertEqual(XCTWaiter.wait(for: [unpinned], timeout: 5), .completed)
-
-        element("clipboard.row").hover()
-        element("clipboard.delete").click()
-        let deleted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 7"), object: elements("clipboard.row"))
-        XCTAssertEqual(XCTWaiter.wait(for: [deleted], timeout: 5), .completed)
-    }
-
-    func testPauseAndResumeCapture() {
-        launchDemo()
-        element("island.clipboard").click()
-        XCTAssertTrue(element("clipboard.pause").waitForExistence(timeout: 5))
-        wait(for: element("clipboard.status"), label: "Capturing")
-
-        element("clipboard.pause").click()
-        wait(for: element("clipboard.status"), label: "Capture paused")
-        attachScreenshot("clipboard-paused")
-
-        element("clipboard.resume").click()
-        wait(for: element("clipboard.status"), label: "Capturing")
-    }
-
-    func testClearHistoryAsksFirst() {
-        launchDemo()
-        element("island.clipboard").click()
-        XCTAssertTrue(element("clipboard.clear").waitForExistence(timeout: 5))
-
-        element("clipboard.clear").click()
-        XCTAssertTrue(element("clipboard.clear.confirm").waitForExistence(timeout: 5))
-        element("clipboard.clear.cancel").click()
-        XCTAssertEqual(elements("clipboard.row").count, 8, "cancelling keeps everything")
-
-        element("clipboard.clear").click()
-        element("clipboard.clear.confirm").click()
-        XCTAssertTrue(element("clipboard.row").waitForNonExistence(timeout: 5))
-        attachScreenshot("clipboard-empty")
-    }
-
-    func testCaptureIsOptIn() {
-        launch()
-        element("island.clipboard").click()
-        let enable = element("clipboard.enable")
-        XCTAssertTrue(enable.waitForExistence(timeout: 5), "capture is off until the user turns it on")
-        attachScreenshot("clipboard-onboarding")
-
-        enable.click()
-        XCTAssertTrue(element("clipboard.pause").waitForExistence(timeout: 5))
-        wait(for: element("clipboard.status"), label: "Capturing")
-    }
-
-    func testClipboardPermissionStates() {
-        launchDemo("--demo-clipboard=denied")
-        element("island.clipboard").click()
-        wait(for: element("clipboard.status"), label: "Access denied")
-        XCTAssertTrue(element("clipboard.settings").exists)
-        attachScreenshot("clipboard-denied")
-        app.terminate()
-
-        launchDemo("--demo-clipboard=needs-permission")
-        element("island.clipboard").click()
-        wait(for: element("clipboard.status"), label: "Permission needed")
-        XCTAssertTrue(element("clipboard.retry").exists)
-        attachScreenshot("clipboard-needs-permission")
+        element("pane.files").click()
+        XCTAssertTrue(element("files.row").waitForExistence(timeout: 5), "and the Files dot switches back")
     }
 
     // MARK: Spotify tab
@@ -453,23 +387,23 @@ final class IslandUITests: XCTestCase {
 
     func testNotchedProfileKeepsBothTargetsEitherSideOfTheNotch() {
         launchDemo(display: "notched")
-        let clipboard = element("island.clipboard").frame
+        let files = element("island.files").frame
         let neutral = element("island.neutral").frame
         let spotify = element("island.spotify").frame
         XCTAssertEqual(neutral.width, 184, accuracy: 1, "the neutral area spans the notch exactly")
-        XCTAssertLessThanOrEqual(clipboard.maxX, neutral.minX + 1)
+        XCTAssertLessThanOrEqual(files.maxX, neutral.minX + 1)
         XCTAssertGreaterThanOrEqual(spotify.minX, neutral.maxX - 1)
         attachScreenshot("collapsed-notched")
 
-        element("island.clipboard").click()
+        element("island.files").click()
         assertExpanded(true)
-        attachScreenshot("clipboard-notched")
+        attachScreenshot("files-notched")
     }
 
     func testExternalProfileShowsAFloatingCapsule() {
         launchDemo(display: "external")
         // The window is larger than the capsule and mostly transparent, so measure the capsule by its two ends.
-        let width = element("island.spotify").frame.maxX - element("island.clipboard").frame.minX
+        let width = element("island.spotify").frame.maxX - element("island.files").frame.minX
         XCTAssertEqual(width, 280, accuracy: 1)
         attachScreenshot("collapsed-external")
         element("island.spotify").click()

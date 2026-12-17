@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The island itself: a header that is always visible, plus the selected tab's content when expanded.
 ///
@@ -6,12 +7,17 @@ import SwiftUI
 /// drawn here, so the whole transition is one SwiftUI animation with nothing to fall out of step.
 struct IslandRootView: View {
     let state: IslandState
-    let clipboard: ClipboardStore
+    let files: FilesStore
+    let gifs: FilesStore
     let spotify: SpotifyStore
     let timer: TimerStore
+    let voice: VoiceNotesStore
+    /// Off in snapshot tests: `cacheDisplay` can't run the glow's shader and paints the island white instead.
+    var showsVoiceGlow = true
     /// Shown in the island's right-click menu, which is the way in when the menu bar icon is turned off.
     var openSettings: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isDropTargeted = false
 
     var body: some View {
         let placement = state.placement
@@ -32,18 +38,31 @@ struct IslandRootView: View {
             }
 
             VStack(spacing: 0) {
-                IslandHeader(state: state, clipboard: clipboard, spotify: spotify, timer: timer, expanded: expanded)
+                IslandHeader(state: state, files: files, gifs: gifs, spotify: spotify, timer: timer, voice: voice, expanded: expanded)
                     .frame(height: headerHeight)
                 // One slot, anchored at its top, so a tab that is fading out stays exactly where it was.
                 ZStack(alignment: .top) {
                     if expanded {
                         Group {
                             switch tab {
-                            case .clipboard: ClipboardTabView(store: clipboard)
+                            case .files:
+                                PanePager(
+                                    titles: Self.filesPanes,
+                                    selection: Binding(get: { state.panes[.files] ?? 0 }, set: { state.panes[.files] = $0 }),
+                                    dropTypes: FilesStore.droppableTypes,
+                                    onDrop: { dropTarget.receive($0) }
+                                ) { pane in
+                                    if pane == Self.gifsPane {
+                                        GIFsPane(store: gifs, isDropTargeted: isDropTargeted, isActive: state.panes[.files] == Self.gifsPane)
+                                    } else {
+                                        FilesPane(store: files, isDropTargeted: isDropTargeted)
+                                    }
+                                }
                             case .timer:
                                 TimerTabView(store: timer, onDismiss: state.collapse, requestKeyboard: state.pin) { editing in
                                     state.contentTakesEscape = editing
                                 }
+                            case .voice: VoiceTabView(store: voice)
                             case .spotify: SpotifyTabView(store: spotify)
                             }
                         }
@@ -61,6 +80,10 @@ struct IslandRootView: View {
                     TimerOutline(store: timer, style: placement.style, cornerRadius: radius)
                         .transition(.opacity)
                 }
+                if showsVoiceGlow, expanded, tab == .voice, voice.isRecording {
+                    VoiceInputGlow(recorder: voice.recorder, cornerRadius: radius)
+                        .transition(.opacity)
+                }
             }
             .clipShape(
                 UnevenRoundedRectangle(
@@ -71,11 +94,20 @@ struct IslandRootView: View {
                     style: .continuous
                 )
             )
+            // Files dropped anywhere on the island are kept, in the pane on show. Only the island's own shape is a
+            // target: the rest of the window is transparent, and drags pass through it to whatever is underneath.
+            .onDrop(of: FilesStore.droppableTypes, isTargeted: $isDropTargeted) { providers in
+                dropTarget.receive(providers)
+                return true
+            }
+            .onChange(of: isDropTargeted) { _, targeted in
+                if targeted { state.peek(.files) }
+            }
             .background(IslandBackground(style: placement.style, radius: radius, expanded: expanded))
             .contextMenu {
                 Button("Settings…", action: openSettings)
                 Divider()
-                Button("Quit Island") { NSApp.terminate(nil) }
+                Button("Quit Charm Notch") { NSApp.terminate(nil) }
             }
             .animation(motion, value: expanded)
             .animation(motion, value: tab)
@@ -85,15 +117,24 @@ struct IslandRootView: View {
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("island.root")
-        .accessibilityLabel("Island")
+        .accessibilityLabel("Charm Notch")
         .accessibilityValue(expanded ? "expanded" : "collapsed")
+    }
+
+    /// The Files module's panes, in order.
+    private static let filesPanes = ["Files", "GIFs"]
+    private static let gifsPane = 1
+
+    /// Where a drop goes: the GIFs pane if it's the one on show, otherwise Files.
+    private var dropTarget: FilesStore {
+        state.panes[.files] == Self.gifsPane ? gifs : files
     }
 
     /// The outgoing tab is gone before the incoming one arrives, so two screens of text are never read through
     /// each other.
     private static let contentTransition = AnyTransition.asymmetric(
-        insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.05)),
-        removal: .opacity.animation(.easeIn(duration: 0.06))
+        insertion: .opacity.animation(.easeOut(duration: 0.12).delay(0.03)),
+        removal: .opacity.animation(.easeIn(duration: 0.05))
     )
 
     private func cornerRadius(expanded: Bool) -> CGFloat {
@@ -112,13 +153,15 @@ struct IslandRootView: View {
 /// from where they will sit and nothing has to be placed anew while the shape is changing size.
 private struct IslandHeader: View {
     let state: IslandState
-    let clipboard: ClipboardStore
+    let files: FilesStore
+    let gifs: FilesStore
     let spotify: SpotifyStore
     let timer: TimerStore
+    let voice: VoiceNotesStore
     let expanded: Bool
 
     var body: some View {
-        let live: IslandTab? = timer.isActive ? .timer : nil
+        let live: IslandTab? = voice.isRecording ? .voice : timer.isActive ? .timer : nil
         HStack(spacing: 0) {
             ear(.leading, live: live)
 
@@ -130,7 +173,7 @@ private struct IslandHeader: View {
             .frame(width: state.placement.neutralWidth)
             .frame(maxHeight: .infinity)
             .accessibilityIdentifier("island.neutral")
-            .accessibilityLabel(expanded ? "Collapse Island" : "Expand Island")
+            .accessibilityLabel(expanded ? "Collapse Charm Notch" : "Expand Charm Notch")
 
             ear(.trailing, live: live)
         }
@@ -143,7 +186,13 @@ private struct IslandHeader: View {
         let showsLiveAccessory = !expanded && collapsedModule != nil && !outerFirst.contains(collapsedModule!)
         let edge: HorizontalAlignment = side == .leading ? .leading : .trailing
 
+        // The live modules that sit on the other side; one of them shows its accessory here, at the outer edge.
+        let accessories = Self.liveModules.filter { !outerFirst.contains($0) }
+
         return HStack(spacing: 0) {
+            if side == .leading {
+                ForEach(accessories) { accessory($0, edge: edge, isVisible: showsLiveAccessory && live == $0) }
+            }
             ForEach(side == .leading ? outerFirst : outerFirst.reversed()) { module in
                 let isVisible = expanded || (module == collapsedModule && !showsLiveAccessory)
                 ModuleSlot(
@@ -160,30 +209,45 @@ private struct IslandHeader: View {
                 }
             }
             if side == .trailing {
-                ModuleSlot(
-                    identifier: "island.timer.remaining",
-                    label: spokenLabel(for: .timer),
-                    isVisible: showsLiveAccessory,
-                    fillsEar: true,
-                    edge: edge,
-                    isSelected: false,
-                    isExpanded: false,
-                    action: { state.open(.timer) }
-                ) {
-                    // Text, not a glyph: it skips the glyph's inner padding, so up to 23:59:59 clears a notch.
-                    TimerCountdownText(store: timer)
-                        .padding(.trailing, -8)
-                }
+                ForEach(accessories) { accessory($0, edge: edge, isVisible: showsLiveAccessory && live == $0) }
             }
         }
         .padding(.horizontal, DesignTokens.headerSlotInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))
     }
 
+    /// The modules that can fill the collapsed island with a live activity.
+    private static let liveModules: [IslandTab] = [.timer, .voice]
+
+    /// A live activity's other half: a running timer's countdown, or how long a voice note has been recording.
+    private func accessory(_ module: IslandTab, edge: HorizontalAlignment, isVisible: Bool) -> some View {
+        ModuleSlot(
+            identifier: module == .timer ? "island.timer.remaining" : "island.voice.elapsed",
+            label: spokenLabel(for: module),
+            isVisible: isVisible,
+            fillsEar: true,
+            edge: edge,
+            isSelected: false,
+            isExpanded: false,
+            action: { state.open(module) }
+        ) {
+            // Text, not a glyph: it skips the glyph's inner padding, so up to 23:59:59 clears a notch.
+            Group {
+                if module == .timer {
+                    TimerCountdownText(store: timer)
+                } else if case .recording(let since) = voice.phase {
+                    VoiceElapsedText(since: since)
+                }
+            }
+            .padding(edge == .leading ? .leading : .trailing, -8)
+        }
+    }
+
     @ViewBuilder private func glyph(for module: IslandTab) -> some View {
         switch module {
-        case .clipboard: clipboardIcon
+        case .files: filesIcon
         case .timer: timerIcon
+        case .voice: voiceIcon
         case .spotify:
             HStack(spacing: 6) {
                 // A floating capsule has room for the track while closed; beside a notch the icon stands alone.
@@ -205,34 +269,28 @@ private struct IslandHeader: View {
 
     private func spokenLabel(for module: IslandTab) -> String {
         switch module {
-        case .clipboard: clipboardSpokenLabel
+        case .files: filesSpokenLabel
         case .timer: timerSpokenLabel
+        case .voice: voiceSpokenLabel
         case .spotify: spotifySpokenLabel
         }
     }
 
-    // MARK: Clipboard
+    // MARK: Files
 
-    private var clipboardNeedsAttention: Bool {
-        clipboard.status == .needsPermission || clipboard.status == .denied
-    }
-
-    private var clipboardIcon: some View {
-        Image(systemName: "doc.on.clipboard")
+    private var filesIcon: some View {
+        let isEmpty = files.items.isEmpty && gifs.items.isEmpty
+        return Image(systemName: isEmpty ? "tray" : "tray.full")
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(iconTint(for: .clipboard, isLive: clipboard.status == .capturing))
+            .foregroundStyle(iconTint(for: .files, isLive: !isEmpty))
             .frame(width: 16, height: 16)
-            .overlay(alignment: .topTrailing) {
-                if clipboardNeedsAttention {
-                    Circle().fill(DesignTokens.warning).frame(width: 5, height: 5).offset(x: 2, y: -1)
-                }
-            }
     }
 
-    private var clipboardSpokenLabel: String {
-        if expanded { return "Clipboard" }
-        if clipboardNeedsAttention { return "Clipboard, needs attention" }
-        return clipboard.totalCount == 1 ? "Clipboard, 1 item" : "Clipboard, \(clipboard.totalCount) items"
+    private var filesSpokenLabel: String {
+        if expanded { return "Files" }
+        let fileCount = files.items.count == 1 ? "1 file" : "\(files.items.count) files"
+        let gifCount = gifs.items.count == 1 ? "1 GIF" : "\(gifs.items.count) GIFs"
+        return "Files, \(fileCount), \(gifCount)"
     }
 
     // MARK: Timer
@@ -261,6 +319,21 @@ private struct IslandHeader: View {
         case .paused(let remaining): return "Timer, paused, \(TimerStore.format(remaining)) left"
         case .finished: return "Timer, done"
         }
+    }
+
+    // MARK: Voice
+
+    private var voiceIcon: some View {
+        let recording = voice.isRecording
+        return Image(systemName: recording ? "mic.fill" : "mic")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(recording ? DesignTokens.recording : iconTint(for: .voice, isLive: false))
+            .frame(width: 16, height: 16)
+    }
+
+    private var voiceSpokenLabel: String {
+        if expanded { return "Voice" }
+        return voice.isRecording ? "Voice, recording" : "Voice"
     }
 
     // MARK: Spotify
