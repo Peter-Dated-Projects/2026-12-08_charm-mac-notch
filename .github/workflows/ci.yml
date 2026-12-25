@@ -20,10 +20,20 @@ jobs:
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
       - run: xcodebuild -version
       # Every build is signed. This makes the runner a throwaway certificate; the real one stays on the developer's Mac.
-      - run: ./frieren.sh sign-key
+      # Its own keychain, told to let codesign in: otherwise codesign waits for a permission box nobody can click.
+      - run: |
+          keychain="$RUNNER_TEMP/ci.keychain-db"
+          security create-keychain -p ci "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p ci "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          SIGN_KEYCHAIN="$keychain" ./frieren.sh sign-key
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$keychain" >/dev/null
         timeout-minutes: 3
       # UI tests need a logged-in desktop with Automation Mode, which hosted runners don't promise.
       - run: ./frieren.sh test unit
+        # Fails rather than cancels when it hangs, so the logs below are uploaded.
+        timeout-minutes: 15
       - run: ./frieren.sh package
       - if: failure()
         uses: actions/upload-artifact@v4

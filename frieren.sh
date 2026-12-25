@@ -346,7 +346,8 @@ cmd_sign_key() {
     p12="$(mktemp -d)/sign.p12"
     pass="$(uuidgen)"
     /usr/bin/openssl pkcs12 -export -inkey "$SIGN_KEY" -in "$SIGN_CERT" -name "$SIGN_NAME" -out "$p12" -passout "pass:$pass"
-    security import "$p12" -k "$HOME/Library/Keychains/login.keychain-db" -P "$pass" -T /usr/bin/codesign >/dev/null
+    # SIGN_KEYCHAIN is for CI, which can't answer the login keychain's permission box.
+    security import "$p12" -k "${SIGN_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}" -P "$pass" -T /usr/bin/codesign >/dev/null
     rm -rf "$(dirname "$p12")"
     [ -n "$(sign_identity)" ] || die "imported the certificate, but codesign can't find it in the keychain"
     echo "Imported '$SIGN_NAME' into the login keychain."
