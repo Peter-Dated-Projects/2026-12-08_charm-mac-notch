@@ -19,6 +19,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
       - run: xcodebuild -version
+      # Every build is signed. This makes the runner a throwaway certificate; the real one stays on the developer's Mac.
+      - run: ./frieren.sh sign-key
+        timeout-minutes: 3
       # UI tests need a logged-in desktop with Automation Mode, which hosted runners don't promise.
       - run: ./frieren.sh test unit
       - run: ./frieren.sh package
