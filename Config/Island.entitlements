@@ -8,5 +8,8 @@
 	<!-- Required under the hardened runtime to open the microphone, which voice notes record from. -->
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
+	<!-- Required under the hardened runtime to read calendars, which the Calendar app lists events from. -->
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
 </dict>
 </plist>

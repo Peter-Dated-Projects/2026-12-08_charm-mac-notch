@@ -52,12 +52,24 @@ final class VoiceNotesStore {
     private(set) var model: ModelState
     private(set) var runtime: RuntimeState = .unloaded
     private(set) var notes: [VoiceNote] = []
+    /// The note that has just been written, and when, so its row can catch the light once as it lands.
+    @ObservationIgnored private var lastKept: (id: UUID, at: Date)?
+    static let freshFor: TimeInterval = 4
+
+    /// True for a few seconds after `note` is written. Never for a note read back from disk.
+    func isFresh(_ note: VoiceNote, at now: Date = .now) -> Bool {
+        guard let lastKept, lastKept.id == note.id else { return false }
+        return now.timeIntervalSince(lastKept.at) < Self.freshFor
+    }
     /// What went wrong with the last recording, shown until the next one starts.
     private(set) var problem: Problem?
     /// The words so far, while recording and transcribing.
     private(set) var liveText = ""
     /// 0…1 while the end of a recording is being transcribed.
     private(set) var progress: Double?
+    /// True while a recording the shortcut started goes on with its keys let go, until the shortcut is pressed
+    /// again: hands-free. It ends like any other recording, and at `longestRecording` at the latest.
+    private(set) var isHandsFree = false
     /// Copy each finished transcript, never partial results. Remember the choice across launches.
     var autoCopiesNotes: Bool {
         didSet { preferences.voiceAutoCopy = autoCopiesNotes }
@@ -83,7 +95,10 @@ final class VoiceNotesStore {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var limitTask: Task<Void, Never>?
     @ObservationIgnored private var liveTask: Task<Void, Never>?
-    @ObservationIgnored private var heldRecord: UUID?
+    @ObservationIgnored private var heldRecord: UUID? {
+        // However a held recording ends, it is no longer hands-free.
+        didSet { if heldRecord == nil, isHandsFree { isHandsFree = false } }
+    }
     @ObservationIgnored var onTranscriptionBegan: () -> Void = {}
     /// The microphone couldn't start, so the problem needs showing.
     @ObservationIgnored var onRecordingFailed: () -> Void = {}
@@ -143,6 +158,13 @@ final class VoiceNotesStore {
         }
     }
 
+    /// The shortcut was tapped twice: the recording it started goes on after its keys are let go, until
+    /// `releaseRecord()`. Nothing else about the recording changes.
+    func latchHeldRecord() {
+        guard heldRecord != nil else { return }
+        isHandsFree = true
+    }
+
     /// Another key interrupted a push-to-talk chord: keep nothing.
     func cancelHeldRecord() {
         guard heldRecord != nil else { return }
@@ -167,6 +189,8 @@ final class VoiceNotesStore {
             }
         } catch {
             phase = .idle
+            // The hold has nothing left to end.
+            if id == heldRecord { heldRecord = nil }
             problem = error is RecordingError ? .microphoneDenied : .transcriptionFailed(error.localizedDescription)
             onRecordingFailed()
             return
@@ -236,6 +260,7 @@ final class VoiceNotesStore {
                 return
             }
             let note = VoiceNote(id: UUID(), date: .now, text: text)
+            lastKept = (note.id, note.date)
             notes.insert(note, at: 0)
             save()
             if autoCopiesNotes || autoPastesNotes, copy(note), autoPastesNotes { clipboard.paste() }
@@ -347,10 +372,11 @@ final class VoiceNotesStore {
     }
 
     /// The recording state, with words already heard, without a microphone or a live loop.
-    func seedRecording(since date: Date, liveText: String) async {
+    func seedRecording(since date: Date, liveText: String, handsFree: Bool = false) async {
         try? await recorder.start()
         phase = .recording(since: date)
         self.liveText = liveText
+        isHandsFree = handsFree
     }
 
     /// The end of a recording being transcribed.

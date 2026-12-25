@@ -78,7 +78,7 @@ struct PillButtonStyle: ButtonStyle {
             switch kind {
             case .quiet: isHovered ? DesignTokens.textPrimary : DesignTokens.textSecondary
             case .normal: DesignTokens.textPrimary
-            case .prominent: .black
+            case .prominent: DesignTokens.background
             case .destructive: DesignTokens.danger
             }
         }
@@ -87,7 +87,7 @@ struct PillButtonStyle: ButtonStyle {
             switch kind {
             case .quiet: isHovered ? DesignTokens.surfaceStrong : .clear
             case .normal, .destructive: isHovered ? DesignTokens.surfaceStrong : DesignTokens.surface
-            case .prominent: .white.opacity(isHovered ? 1 : 0.9)
+            case .prominent: DesignTokens.ink.opacity(isHovered ? 1 : 0.9)
             }
         }
     }
@@ -122,7 +122,7 @@ struct SlimSlider: View {
             .frame(maxHeight: .infinity)
             .overlay(alignment: .leading) {
                 Circle()
-                    .fill(.white)
+                    .fill(DesignTokens.ink)
                     .frame(width: thumb, height: thumb)
                     .offset(x: min(width - thumb, max(0, width * fraction - thumb / 2)))
                     .opacity(isActive ? 1 : 0)
@@ -149,6 +149,36 @@ struct SlimSlider: View {
         .animation(DesignTokens.quick, value: isActive)
         // Assistive technology and UI automation see an ordinary slider.
         .accessibilityRepresentation { Slider(value: $value, in: range) }
+    }
+}
+
+/// A band of light that crosses a row once, left to right, to say "this is new". With Reduce Motion it stays away.
+private struct LightSweep: ViewModifier {
+    let isOn: Bool
+    @State private var hasCrossed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if isOn, !reduceMotion {
+                GeometryReader { proxy in
+                    let band = proxy.size.width * 0.4
+                    LinearGradient(colors: [.clear, DesignTokens.ink.opacity(0.2), .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: band)
+                        .offset(x: hasCrossed ? proxy.size.width : -band)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: DesignTokens.rowRadius, style: .continuous))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .onAppear { withAnimation(DesignTokens.sweep) { hasCrossed = true } }
+            }
+        }
+    }
+}
+
+extension View {
+    func lightSweep(_ isOn: Bool) -> some View {
+        modifier(LightSweep(isOn: isOn))
     }
 }
 
@@ -216,30 +246,6 @@ struct StatusMessage: View {
     }
 }
 
-/// Four-bar playback indicator. Animates only while playing and only when motion is allowed.
-struct PlaybackBars: View {
-    let isAnimating: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static let restingHeights: [CGFloat] = [5, 10, 7, 4]
-
-    var body: some View {
-        let moves = isAnimating && !reduceMotion
-        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moves)) { context in
-            let time = context.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(0..<4, id: \.self) { index in
-                    Capsule().frame(
-                        width: 2.5,
-                        height: moves ? 4 + 8 * abs(sin(time * 3.1 + Double(index) * 1.3)) : Self.restingHeights[index]
-                    )
-                }
-            }
-            .frame(width: 16, height: 14)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 /// A large round button for a module's main controls, such as the timer's pause and cancel.
 struct CircleButton: View {
     enum Kind {
@@ -272,7 +278,7 @@ struct CircleButton: View {
 
     private var fill: Color {
         switch kind {
-        case .neutral: isHovered ? Color.white.opacity(0.2) : DesignTokens.surfaceStrong
+        case .neutral: isHovered ? DesignTokens.ink.opacity(0.2) : DesignTokens.surfaceStrong
         case .destructive: DesignTokens.danger.opacity(isHovered ? 0.3 : 0.2)
         }
     }

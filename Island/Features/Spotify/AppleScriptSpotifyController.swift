@@ -40,6 +40,15 @@ actor AppleScriptSpotifyController: SpotifyControlling {
     			set player position to ((item 2 of argv) as integer)
     		else if command is "volume" then
     			set sound volume to ((item 2 of argv) as integer)
+    		else if command is "play" then
+    			if (count of argv) > 2 then
+    				play track (item 2 of argv) in context (item 3 of argv)
+    			else
+    				play track (item 2 of argv)
+    			end if
+    		else if command is "playlist" then
+    			set shuffling to ((item 3 of argv) is "1")
+    			play track (item 2 of argv)
     		end if
     		set sep to character id 31
     		set trackText to ""
@@ -139,6 +148,12 @@ actor AppleScriptSpotifyController: SpotifyControlling {
         // Whole numbers only: AppleScript parses decimals using the user's locale, so "12.5" fails where "," is the separator.
         case .seek(let seconds): ["seek", String(Int(max(0, seconds).rounded()))]
         case .setVolume(let volume): ["volume", String(volumeToSend(for: volume))]
+        // A URI that isn't Spotify's becomes a plain status read: nothing else reaches the script.
+        case .play(let uri, let context):
+            !SpotifyCommand.isSpotifyURI(uri) ? ["status"]
+                : context.map { SpotifyCommand.isSpotifyURI($0) ? ["play", uri, $0] : ["play", uri] } ?? ["play", uri]
+        case .playList(let uri, let shuffled):
+            SpotifyCommand.isSpotifyURI(uri) ? ["playlist", uri, shuffled ? "1" : "0"] : ["status"]
         }
     }
 

@@ -110,8 +110,22 @@ private struct RecordingView: View {
                     .symbolEffect(.pulse)
                     .accessibilityHidden(true)
                 VoiceElapsedText(since: since)
+                if store.isHandsFree {
+                    // It takes the model badge's place: there isn't room for both, and this is the one to see.
+                    Text("Hands-free")
+                        .font(.islandLabel)
+                        .foregroundStyle(DesignTokens.textPrimary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 20)
+                        .background(Capsule().fill(DesignTokens.recording.opacity(0.22)))
+                        .fixedSize()
+                        .help("Press the push-to-talk shortcut again to stop")
+                        .accessibilityLabel("Hands-free recording")
+                        .accessibilityHint("Press the push-to-talk shortcut again to stop")
+                        .accessibilityIdentifier("voice.handsFree")
+                }
                 Spacer(minLength: 8)
-                ModelBadge(store: store)
+                if !store.isHandsFree { ModelBadge(store: store) }
                 IconButton(systemName: "xmark", label: "Discard Recording", size: 28) { store.discard() }
                     .accessibilityIdentifier("voice.discard")
                 Button { Task { await store.stop() } } label: {
@@ -132,7 +146,7 @@ private struct RecordingView: View {
 
     private var placeholder: String {
         if case .loading = store.runtime { return "Loading the speech model. Your words appear here once it's ready; nothing you say is lost." }
-        return "Listening…"
+        return store.isHandsFree ? "Listening… Press the shortcut again to stop." : "Listening…"
     }
 }
 
@@ -209,14 +223,14 @@ private struct ProgressBar: View {
                         .frame(width: max(3, geometry.size.width * fraction))
                         .animation(DesignTokens.quick, value: fraction)
                 } else {
-                    TimelineView(.animation(paused: reduceMotion)) { context in
-                        let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
-                        Capsule()
-                            .fill(DesignTokens.textSecondary)
-                            .frame(width: geometry.size.width * 0.3)
-                            .offset(x: (geometry.size.width * 1.3) * phase - geometry.size.width * 0.3)
+                    // Held still (Reduce Motion), the segment sits halfway along.
+                    FrameCanvas(isAnimating: !reduceMotion, heldDate: Date(timeIntervalSinceReferenceDate: 0.7)) { context, size, date in
+                        let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+                        let width = size.width * 0.3
+                        context.clip(to: Capsule().path(in: CGRect(origin: .zero, size: size)))
+                        context.fill(Capsule().path(in: CGRect(x: size.width * 1.3 * phase - width, y: 0, width: width, height: size.height)),
+                                     with: .color(DesignTokens.textSecondary))
                     }
-                    .clipShape(Capsule())
                 }
             }
         }
@@ -231,12 +245,14 @@ private struct ProgressBar: View {
 struct VoiceElapsedText: View {
     let since: Date
     var font: Font = .islandTitle
+    /// The header passes its own red; in the panel the theme's is used.
+    var color = DesignTokens.recording
 
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { context in
             Text(Duration.seconds(max(0, context.date.timeIntervalSince(since))).formatted(.time(pattern: .minuteSecond)))
                 .font(font.monospacedDigit())
-                .foregroundStyle(DesignTokens.recording)
+                .foregroundStyle(color)
                 .fixedSize()
         }
         .accessibilityLabel("Recording")
@@ -380,6 +396,7 @@ private struct NotesList: View {
                     LazyVStack(spacing: 2) {
                         ForEach(store.notes) { note in
                             NoteRow(note: note, onCopy: { store.copy(note) }, onRemove: { store.remove(note) })
+                                .lightSweep(store.isFresh(note))
                         }
                     }
                     .padding(.horizontal, DesignTokens.contentInset)

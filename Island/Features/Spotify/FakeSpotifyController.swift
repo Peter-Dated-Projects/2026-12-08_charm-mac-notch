@@ -12,7 +12,7 @@ final class FakeSpotifyController: SpotifyControlling {
 
     /// A flat stand-in cover, drawn here and handed over as a `data:` URL. The demo then loads artwork through
     /// the same path a real cover takes, with no file and no network.
-    private nonisolated static func demoCover(ground: UInt32, disc: UInt32, band: UInt32) -> URL? {
+    nonisolated static func demoCover(ground: UInt32, disc: UInt32, band: UInt32) -> URL? {
         let side = 240
         guard let context = CGContext(
             data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
@@ -87,6 +87,15 @@ final class FakeSpotifyController: SpotifyControlling {
             playbackState.position = seconds
         case .setVolume(let volume):
             playbackState.volume = volume
+        case .play(let uri, _):
+            let song = Int(uri.split(separator: ":").last ?? "").map { FakeSpotifyWebAPI.song($0 - 1) }
+            playbackState.track = SpotifyTrack(id: uri, title: song?.title ?? uri, artist: song?.artist, album: song?.album, duration: song?.duration, artworkURL: song?.artworkURL)
+            playbackState.position = 0
+            playbackState.state = .playing
+        case .playList:
+            trackIndex = -1
+            step(by: 1)
+            playbackState.state = .playing
         }
         return playbackState
     }

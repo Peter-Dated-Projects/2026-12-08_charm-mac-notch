@@ -1,12 +1,15 @@
 import AppKit
 import Observation
 
-/// The island's modules, in the order the header shows them.
+/// The island's apps. Which of them are in the header, and in what order, is the user's choice.
 enum IslandTab: String, CaseIterable, Identifiable {
     case files
     case timer
     case voice
     case spotify
+    case weather
+    case calendar
+    case chat
 
     var id: Self { self }
 
@@ -16,6 +19,9 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .timer: "Timer"
         case .voice: "Voice"
         case .spotify: "Spotify"
+        case .weather: "Weather"
+        case .calendar: "Calendar"
+        case .chat: "Chat"
         }
     }
 }
@@ -37,6 +43,9 @@ struct ModuleArrangement: Equatable {
     func modules(on side: HeaderSide) -> [IslandTab] {
         side == .leading ? leading : trailing
     }
+
+    /// Every module in the dock, left to right.
+    var all: [IslandTab] { leading + trailing.reversed() }
 
     /// The module in a header slot, counted from the outer edge, or nil past the last one.
     func module(on side: HeaderSide, slot: Int) -> IslandTab? {
@@ -66,7 +75,8 @@ final class IslandState {
     /// The last-used tab. Kept while collapsed so the neutral area reopens where the user left off.
     private(set) var selectedTab: IslandTab
     var placement: IslandPlacement
-    var modules = ModuleArrangement()
+    /// The modules in the dock. The user picks them, so one that is asked for may not be there: see `setModules`.
+    private(set) var modules = ModuleArrangement()
     /// Which pane each module with more than one is showing, by index. Kept while the app runs.
     var panes: [IslandTab: Int] = [:]
     /// True while content is editing something Escape should end first, such as a selected timer segment.
@@ -117,8 +127,15 @@ final class IslandState {
 
     // MARK: Click intents
 
+    /// The dock's modules changed. If the one on show was taken out, the first one left takes its place.
+    func setModules(_ list: [IslandTab]) {
+        modules = ModuleArrangement(list)
+        if !list.contains(selectedTab), let first = list.first { select(first) }
+    }
+
     /// A tab's hit target was clicked: opens pinned on that tab, or switches tab and pins if already open.
     func open(_ tab: IslandTab) {
+        guard modules.all.contains(tab) else { return }
         cancelHover()
         select(tab)
         setExpanded(true)
@@ -142,6 +159,7 @@ final class IslandState {
     /// Something needs the user's attention, such as a finished timer: opens on `tab` without taking keyboard
     /// focus. It stays until a click outside, or until the pointer has been over it and left, like a peek.
     func present(_ tab: IslandTab) {
+        guard modules.all.contains(tab) else { return }
         cancelHover()
         select(tab)
         holdsUntilPointerArrives = true
@@ -151,6 +169,7 @@ final class IslandState {
     /// Something is being dragged onto the island: opens a peek on `tab`, as if the pointer had come to rest
     /// there. Like any peek it closes once the pointer moves away, and a pinned island just switches tab.
     func peek(_ tab: IslandTab) {
+        guard modules.all.contains(tab) else { return }
         cancelHover()
         ignoresHoverUntilExit = false
         holdsUntilPointerArrives = false
@@ -170,7 +189,8 @@ final class IslandState {
     /// Tab and Shift-Tab while the island has keyboard focus: the next or previous module in the dock, wrapping.
     func cycleModule(forward: Bool) {
         guard isExpanded else { return }
-        let modules = IslandTab.allCases
+        let modules = self.modules.all
+        guard !modules.isEmpty else { return }
         let index = modules.firstIndex(of: selectedTab) ?? 0
         select(modules[(index + (forward ? 1 : modules.count - 1)) % modules.count])
     }

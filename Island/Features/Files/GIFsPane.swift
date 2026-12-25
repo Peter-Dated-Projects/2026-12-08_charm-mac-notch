@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The GIFs pane: kept GIFs, newest first, in square cells, five to a row. Click one to copy it, or drag it out
-/// into a message. Only tiles in the scroll viewport play previews.
+/// into a message. Only tiles in the scroll viewport play previews. A dropped video shows its setup instead.
 struct GIFsPane: View {
     let store: FilesStore
     var isDropTargeted = false
@@ -13,12 +13,20 @@ struct GIFsPane: View {
     @State private var visible: Set<ShelfItem.ID> = []
 
     var body: some View {
+        if let draft = store.videoDraft {
+            VideoGIFSetup(draft: draft, onCancel: store.discardVideoGIF, onKeep: { Task { await store.keepVideoGIF() } })
+        } else {
+            shelf
+        }
+    }
+
+    private var shelf: some View {
         ShelfPane(
             store: store,
             isDropTargeted: isDropTargeted,
             noun: ("GIF", "GIFs"),
             identifier: "gifs",
-            empty: ("photo.stack", "Drop GIFs here", "Drag GIFs onto the island to keep them. Click one to copy it, or drag it out.")
+            empty: ("photo.stack", "Drop GIFs here", "Drag GIFs onto the island to keep them, or a video to make one. Click one to copy it.")
         ) {
             ShelfScroll {
                 LazyVGrid(

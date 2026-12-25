@@ -57,10 +57,13 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(voice.phase, .idle, "the shortcut is opt-in")
 
         environment.voiceShortcuts.setEnabled(true)
+        environment.voiceShortcuts.tapLimit = .milliseconds(40)
         caller.trigger(.pressed)
         caller.trigger(.pressed)  // key repeat
         await TestSupport.waitUntil { voice.isRecording }
         XCTAssertTrue(voice.isRecording)
+        // Voice is shown once the press has lasted longer than a tap.
+        await TestSupport.waitUntil { environment.state.isExpanded }
         XCTAssertTrue(environment.state.isExpanded)
         XCTAssertEqual(environment.state.selectedTab, .voice)
         XCTAssertFalse(environment.state.isPinned, "focus stays in the app the user is typing in")
@@ -69,6 +72,162 @@ final class VoiceTests: XCTestCase {
         await TestSupport.waitUntil { voice.phase == .idle }
         XCTAssertTrue(environment.recorder.samples(from: 0).isEmpty, "the mic is off once released")
         XCTAssertEqual(voice.notes.map(\.text), [FakeTranscriber.sentence])
+        XCTAssertFalse(voice.isHandsFree)
+    }
+
+    // MARK: Hands-free
+
+    /// An environment with the shortcut on, and the shortcut's caller.
+    private func handsFreeEnvironment(_ arguments: String...) throws -> (AppEnvironment, FakeGlobalShortcut) {
+        let environment = try TestSupport.environment(["--ui-testing"] + arguments, for: self)
+        let caller = try XCTUnwrap(environment.shortcutRegistrar as? FakeGlobalShortcut)
+        caller.inputMonitoringAllowed = true  // the default chord uses the listener
+        environment.voiceShortcuts.setEnabled(true)
+        // Long enough that a slow test machine can't turn the second tap into a new press.
+        environment.voiceShortcuts.doubleTapWindow = .seconds(5)
+        return (environment, caller)
+    }
+
+    private func tap(_ caller: FakeGlobalShortcut) {
+        caller.trigger(.pressed)
+        caller.trigger(.released)
+    }
+
+    func testTappingTheShortcutTwiceRecordsHandsFreeUntilItIsPressedAgain() async throws {
+        let (environment, caller) = try handsFreeEnvironment()
+        let voice = environment.voice
+        XCTAssertTrue(environment.voiceShortcuts.handsFree, "on until it is switched off")
+
+        tap(caller)
+        await TestSupport.waitUntil { voice.isRecording }
+        XCTAssertTrue(voice.isRecording, "the microphone opened with the first tap, so nothing said is lost")
+        XCTAssertFalse(environment.state.isExpanded, "one tap may be a slip, so nothing is shown for it yet")
+        XCTAssertFalse(voice.isHandsFree)
+
+        caller.trigger(.pressed)
+        XCTAssertTrue(voice.isHandsFree)
+        XCTAssertTrue(environment.state.isExpanded)
+        XCTAssertEqual(environment.state.selectedTab, .voice)
+        XCTAssertFalse(environment.state.isPinned, "focus stays in the app the user is typing in")
+        caller.trigger(.released)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(voice.isRecording, "it goes on with the keys let go")
+        XCTAssertTrue(environment.state.holdsOpen())
+
+        // The shortcut's keys used together with another key are not a press of the shortcut.
+        caller.trigger(.pressed)
+        caller.trigger(.cancelled)
+        XCTAssertTrue(voice.isRecording)
+        XCTAssertTrue(voice.isHandsFree)
+
+        caller.trigger(.pressed)
+        XCTAssertTrue(voice.isRecording, "it ends when the press is let go, so a chord can still be told apart")
+        caller.trigger(.released)
+        await TestSupport.waitUntil { voice.phase == .idle }
+        XCTAssertEqual(voice.notes.map(\.text), [FakeTranscriber.sentence])
+        XCTAssertFalse(voice.isHandsFree)
+        XCTAssertTrue(environment.recorder.samples(from: 0).isEmpty, "the mic is off")
+    }
+
+    func testALoneTapKeepsNothingAndShowsNothing() async throws {
+        let (environment, caller) = try handsFreeEnvironment()
+        let voice = environment.voice
+        environment.voiceShortcuts.doubleTapWindow = .milliseconds(80)
+
+        tap(caller)
+        XCTAssertTrue(environment.voiceShortcuts.isUndecided)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(voice.phase, .idle, "no second tap came, so the recording was thrown away")
+        XCTAssertTrue(voice.notes.isEmpty)
+        XCTAssertNil(voice.problem, "a slip is not an error")
+        XCTAssertFalse(environment.state.isExpanded)
+        XCTAssertTrue(environment.recorder.samples(from: 0).isEmpty, "the mic is off")
+        XCTAssertFalse(environment.voiceShortcuts.isUndecided)
+
+        // A second tap that comes too late starts over as a first one.
+        tap(caller)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(voice.phase, .idle)
+        XCTAssertFalse(voice.isHandsFree)
+    }
+
+    func testWithHandsFreeOffATapIsAShortHoldAndVoiceShowsAtOnce() async throws {
+        let (environment, caller) = try handsFreeEnvironment()
+        let voice = environment.voice
+        environment.voiceShortcuts.setHandsFree(false)
+        XCTAssertFalse(Preferences(defaults: environment.preferences.defaults).voiceHandsFree, "the choice is kept")
+
+        caller.trigger(.pressed)
+        XCTAssertFalse(environment.voiceShortcuts.isUndecided)
+        await TestSupport.waitUntil { voice.isRecording }
+        XCTAssertTrue(environment.state.isExpanded, "there is no tap to wait for")
+        caller.trigger(.released)
+        await TestSupport.waitUntil { voice.phase == .idle }
+        XCTAssertEqual(voice.notes.count, 1)
+
+        caller.trigger(.pressed)
+        await TestSupport.waitUntil { voice.isRecording }
+        XCTAssertFalse(voice.isHandsFree, "a second press is only a second press")
+        caller.trigger(.released)
+        await TestSupport.waitUntil { voice.phase == .idle }
+    }
+
+    func testAHandsFreeRecordingEndsWhenTheShortcutGoesAwayAndKeepsWhatWasSaid() async throws {
+        for end in ["disabled", "hands-free switched off", "Voice switched off"] {
+            let (environment, caller) = try handsFreeEnvironment()
+            let voice = environment.voice
+            tap(caller)
+            await TestSupport.waitUntil { voice.isRecording }
+            tap(caller)
+            XCTAssertTrue(voice.isHandsFree, end)
+
+            switch end {
+            case "disabled": environment.voiceShortcuts.setEnabled(false)
+            case "hands-free switched off": environment.voiceShortcuts.setHandsFree(false)
+            default: environment.apps.setOn(.voice, false)
+            }
+            await TestSupport.waitUntil { voice.phase == .idle }
+            XCTAssertEqual(voice.notes.count, 1, end)
+            XCTAssertFalse(voice.isHandsFree, end)
+            XCTAssertTrue(environment.recorder.samples(from: 0).isEmpty, end)
+        }
+    }
+
+    func testAHandsFreeRecordingStillStopsAtTheTimeLimitAndTheNextPressStartsANewOne() async throws {
+        let (environment, caller) = try handsFreeEnvironment()
+        let voice = environment.voice
+        environment.voiceShortcuts.tapLimit = .milliseconds(40)
+        voice.longestRecording = .milliseconds(250)
+
+        caller.trigger(.pressed)
+        caller.trigger(.released)
+        await TestSupport.waitUntil { voice.isRecording }
+        tap(caller)
+        XCTAssertTrue(voice.isHandsFree)
+        await TestSupport.waitUntil { voice.phase == .idle && voice.notes.count == 1 }
+        XCTAssertEqual(voice.notes.count, 1, "a forgotten hands-free recording stops itself like any other")
+        XCTAssertFalse(voice.isHandsFree)
+
+        // Stop in the notch, or the limit, ended it without the shortcut. The next press is an ordinary one.
+        caller.trigger(.pressed)
+        await TestSupport.waitUntil { voice.isRecording }
+        XCTAssertTrue(voice.isRecording)
+        try await Task.sleep(for: .milliseconds(80))
+        caller.trigger(.released)
+        await TestSupport.waitUntil { voice.phase == .idle && voice.notes.count == 2 }
+        XCTAssertEqual(voice.notes.count, 2)
+    }
+
+    func testDiscardingAHandsFreeRecordingInTheNotchEndsHandsFree() async throws {
+        let (environment, caller) = try handsFreeEnvironment()
+        let voice = environment.voice
+        tap(caller)
+        await TestSupport.waitUntil { voice.isRecording }
+        tap(caller)
+        XCTAssertTrue(voice.isHandsFree)
+        voice.discard()
+        XCTAssertFalse(voice.isHandsFree)
+        XCTAssertTrue(voice.notes.isEmpty)
     }
 
     func testAnInterruptedChordKeepsNothingAndDisablingWhileHeldFinishes() async throws {
@@ -209,10 +368,14 @@ final class VoiceTests: XCTestCase {
         await store.stop()
         XCTAssertEqual(store.phase, .idle)
         XCTAssertEqual(store.notes.map(\.text), [FakeTranscriber.sentence])
+        // The new note catches the light for a few seconds, and only the copy that was just written.
+        XCTAssertTrue(store.isFresh(store.notes[0]))
+        XCTAssertFalse(store.isFresh(store.notes[0], at: store.notes[0].date.addingTimeInterval(VoiceNotesStore.freshFor)))
 
         let (reopened, _) = makeStore(directory: store.directory)
         reopened.reload()
         XCTAssertEqual(reopened.notes, store.notes)
+        XCTAssertFalse(reopened.isFresh(reopened.notes[0]))
 
         reopened.remove(reopened.notes[0])
         let (again, _) = makeStore(directory: store.directory)

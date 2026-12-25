@@ -182,8 +182,12 @@ final class WindowingTests: XCTestCase {
         XCTAssertNil(slot(body.midX), "the notch is no slot")
     }
 
+    /// The four apps the dock had before it could be changed, which these tests lay out.
+    private static let four: [IslandTab] = [.files, .timer, .voice, .spotify]
+
     func testModulesSplitAroundTheMiddleFromTheOuterEdges() {
-        let arrangement = ModuleArrangement()
+        let arrangement = ModuleArrangement(Self.four)
+        XCTAssertEqual(arrangement.all, Self.four, "left to right, the order it was given")
         XCTAssertEqual(arrangement.leading, [.files, .timer])
         XCTAssertEqual(arrangement.trailing, [.spotify, .voice])
         XCTAssertEqual(arrangement.module(on: .leading, slot: 1), .timer)
@@ -196,7 +200,7 @@ final class WindowingTests: XCTestCase {
     }
 
     func testCollapsedSidesShowTheirOuterModuleUnlessSomethingIsLive() {
-        let arrangement = ModuleArrangement()
+        let arrangement = ModuleArrangement(Self.four)
         XCTAssertEqual(arrangement.collapsed(on: .leading, live: nil), .files)
         XCTAssertEqual(arrangement.collapsed(on: .trailing, live: nil), .spotify)
         XCTAssertEqual(arrangement.collapsed(on: .leading, live: .timer), .timer)
@@ -230,6 +234,7 @@ final class WindowingTests: XCTestCase {
     /// A state with short hover delays and a scripted pointer, so no test depends on the real mouse.
     private func makeState(tab: IslandTab = .files) -> IslandState {
         let state = IslandState(selectedTab: tab, placement: .compute(for: DisplayProfile.notchless.geometry))
+        state.setModules(Self.four)
         state.hoverOpenDelay = .milliseconds(30)
         state.hoverCloseDelay = .milliseconds(30)
         state.pointerLocation = { [unowned self] in self.pointer }
@@ -615,7 +620,7 @@ final class WindowingTests: XCTestCase {
 
         state.open(.files)
         var seen: [IslandTab] = []
-        for _ in IslandTab.allCases {
+        for _ in Self.four {
             state.cycleModule(forward: true)
             seen.append(state.selectedTab)
         }
@@ -623,6 +628,39 @@ final class WindowingTests: XCTestCase {
         state.cycleModule(forward: false)
         XCTAssertEqual(state.selectedTab, .spotify, "Shift-Tab goes back, wrapping from the first to the last")
         XCTAssertTrue(state.isPinned)
+    }
+
+    func testTheDockFollowsTheChosenAppsAndAnAppTakenOutCannotBeShown() {
+        let state = makeState(tab: .spotify)
+        state.open(.spotify)
+        state.setModules([.timer, .files])
+        XCTAssertEqual(state.selectedTab, .timer, "the app on show was taken out, so the first one left takes its place")
+        XCTAssertEqual(state.modules.leading, [.timer])
+        XCTAssertEqual(state.modules.trailing, [.files])
+
+        state.open(.voice)
+        state.present(.spotify)
+        state.peek(.voice)
+        XCTAssertEqual(state.selectedTab, .timer, "an app that isn't in the dock can't be opened")
+
+        var seen: [IslandTab] = []
+        for _ in 0..<3 {
+            state.cycleModule(forward: true)
+            seen.append(state.selectedTab)
+        }
+        XCTAssertEqual(seen, [.files, .timer, .files], "Tab walks only the apps in the dock")
+    }
+
+    func testAWideNotchStillLeavesRoomForThreeButtonsASide() {
+        var display = DisplayProfile.notched.geometry
+        // A notch 260 pt wide: wider than any Mac has today.
+        display.topLeftWidth = (display.frame.width - 260) / 2
+        display.topRightWidth = display.topLeftWidth
+        XCTAssertEqual(display.notch?.width, 260)
+        let placement = IslandPlacement.compute(for: display, metrics: metrics)
+        let side = (placement.expanded.width - placement.neutralWidth) / 2
+        XCTAssertGreaterThanOrEqual(side, DesignTokens.headerSlotInset + 3 * DesignTokens.headerSlotWidth)
+        XCTAssertEqual(placement.expanded.midX, placement.collapsed.midX)
     }
 
     func testPinDoesNothingWhileCollapsed() {

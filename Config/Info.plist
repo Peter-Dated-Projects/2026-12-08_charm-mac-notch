@@ -18,6 +18,10 @@
 	<key>CharmUpdatePublicKey</key>
 	<string>wRtEiAg9XJcI2f1OgTKw94iONLmVIOZ7WAWxfdvPeN8=</string>
 	<key>CharmUpdateRepository</key>
-	<string>Peter-Dated-Projects/2026-12-13_charm-notch-releases</string>
+	<string>Peter-Dated-Projects/2026-12-08_charm-mac-notch</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Charm Notch listens to Spotify, and to nothing else, to move the bars beside the notch while it plays. Nothing is recorded or saved.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Charm Notch lists your upcoming events in the notch. It only reads them, and nothing it reads leaves this Mac.</string>
 </dict>
 </plist>

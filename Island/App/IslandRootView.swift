@@ -1,23 +1,43 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Every app's store, handed to the island in one piece.
+struct IslandStores {
+    let files: FilesStore
+    let gifs: FilesStore
+    let spotify: SpotifyStore
+    let spotifyLibrary: SpotifyLibraryStore
+    let timer: TimerStore
+    let voice: VoiceNotesStore
+    let weather: WeatherStore
+    let calendar: CalendarStore
+    let chat: ChatStore
+    let theme: ThemeStore
+}
+
 /// The island itself: a header that is always visible, plus the selected tab's content when expanded.
 ///
 /// The window around it never changes size. Opening, closing and changing tab only change the size of the shape
 /// drawn here, so the whole transition is one SwiftUI animation with nothing to fall out of step.
 struct IslandRootView: View {
     let state: IslandState
-    let files: FilesStore
-    let gifs: FilesStore
-    let spotify: SpotifyStore
-    let timer: TimerStore
-    let voice: VoiceNotesStore
-    /// Off in snapshot tests: `cacheDisplay` can't run the glow's shader and paints the island white instead.
-    var showsVoiceGlow = true
-    /// Shown in the island's right-click menu, which is the way in when the menu bar icon is turned off.
-    var openSettings: () -> Void = {}
+    let stores: IslandStores
+    /// False for off-screen renders: `cacheDisplay` can't run the voice glow's shader and paints the island white
+    /// instead, and a theme's motion is held on one frame so two renders of one state match.
+    var isLive = true
+    /// Opens Settings, on a page if one is named. It is in the island's right-click menu, which is the way in when
+    /// the menu bar icon is turned off, and an app that needs setting up opens its own page with it.
+    var openSettings: (SettingsPage?) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDropTargeted = false
+
+    private var files: FilesStore { stores.files }
+    private var gifs: FilesStore { stores.gifs }
+    private var spotify: SpotifyStore { stores.spotify }
+    private var timer: TimerStore { stores.timer }
+    private var voice: VoiceNotesStore { stores.voice }
+    /// With Files switched off, the island takes no drops.
+    private var dropTypes: [UTType] { state.modules.all.contains(.files) ? FilesStore.droppableTypes : [] }
 
     var body: some View {
         let placement = state.placement
@@ -25,6 +45,7 @@ struct IslandRootView: View {
         let tab = state.selectedTab
         let size = placement.body(expanded: expanded, tab: tab).size
         let headerHeight = placement.collapsed.height
+        let theme = stores.theme
         let radius = cornerRadius(expanded: expanded)
         let motion = reduceMotion ? nil : (expanded ? DesignTokens.open : DesignTokens.close)
 
@@ -38,7 +59,7 @@ struct IslandRootView: View {
             }
 
             VStack(spacing: 0) {
-                IslandHeader(state: state, files: files, gifs: gifs, spotify: spotify, timer: timer, voice: voice, expanded: expanded)
+                IslandHeader(state: state, stores: stores, expanded: expanded)
                     .frame(height: headerHeight)
                 // One slot, anchored at its top, so a tab that is fading out stays exactly where it was.
                 ZStack(alignment: .top) {
@@ -63,16 +84,37 @@ struct IslandRootView: View {
                                     state.contentTakesEscape = editing
                                 }
                             case .voice: VoiceTabView(store: voice)
-                            case .spotify: SpotifyTabView(store: spotify)
+                            case .spotify: SpotifyAppView(store: spotify, library: stores.spotifyLibrary)
+                            case .weather:
+                                WeatherTabView(
+                                    store: stores.weather,
+                                    isAnimating: isLive && !reduceMotion,
+                                    openSettings: { openSettings(.app(.weather)) }
+                                )
+                            case .calendar:
+                                CalendarTabView(store: stores.calendar, tile: theme.variant.tile, isAnimating: isLive && !reduceMotion) {
+                                    openSettings(.app(.calendar))
+                                }
+                            case .chat:
+                                ChatTabView(store: stores.chat) { openSettings(.app(.chat)) }
                             }
                         }
                         // Laid out at its final size from the first frame, so nothing reflows while the shape grows.
-                        .frame(width: placement.expanded.width, height: placement.expanded(tab).height - headerHeight)
-                        .id(tab)
+                        .frame(width: placement.expanded.width, height: placement.contentHeight(tab))
+                        // Below where the header's black has finished fading into the theme.
+                        .padding(.top, placement.bodyTopInset)
+                        // Controls macOS draws follow the theme's light or dark, as the island's own colours do.
+                        .environment(\.colorScheme, theme.isDark ? .dark : .light)
+                        // A new theme rebuilds the content, so nothing keeps a colour it worked out under the old one.
+                        .id("\(tab.rawValue).\(theme.theme.id).\(theme.isDark)")
                         .transition(reduceMotion ? .identity : Self.contentTransition)
                     }
                 }
                 .frame(width: placement.expanded.width, height: max(0, size.height - headerHeight), alignment: .top)
+                // The theme fills whatever is on show of the body, so it grows and shrinks with the island.
+                .background {
+                    ThemeBackdrop(variant: theme.variant, meltHeight: placement.bodyTopInset, isAnimating: isLive && expanded && !reduceMotion)
+                }
             }
             .frame(width: size.width, height: size.height, alignment: .top)
             .overlay {
@@ -80,7 +122,7 @@ struct IslandRootView: View {
                     TimerOutline(store: timer, style: placement.style, cornerRadius: radius)
                         .transition(.opacity)
                 }
-                if showsVoiceGlow, expanded, tab == .voice, voice.isRecording {
+                if isLive, expanded, tab == .voice, voice.isRecording {
                     VoiceInputGlow(recorder: voice.recorder, cornerRadius: radius)
                         .transition(.opacity)
                 }
@@ -96,7 +138,7 @@ struct IslandRootView: View {
             )
             // Files dropped anywhere on the island are kept, in the pane on show. Only the island's own shape is a
             // target: the rest of the window is transparent, and drags pass through it to whatever is underneath.
-            .onDrop(of: FilesStore.droppableTypes, isTargeted: $isDropTargeted) { providers in
+            .onDrop(of: dropTypes, isTargeted: $isDropTargeted) { providers in
                 dropTarget.receive(providers)
                 return true
             }
@@ -105,12 +147,15 @@ struct IslandRootView: View {
             }
             .background(IslandBackground(style: placement.style, radius: radius, expanded: expanded))
             .contextMenu {
-                Button("Settings…", action: openSettings)
+                Button("Settings…") { openSettings(nil) }
                 Divider()
                 Button("Quit Charm Notch") { NSApp.terminate(nil) }
             }
             .animation(motion, value: expanded)
             .animation(motion, value: tab)
+            // Spotify's pages and Weather's panes change the island's height while it stays open.
+            .animation(reduceMotion ? nil : DesignTokens.open, value: placement.contentHeight(.spotify))
+            .animation(reduceMotion ? nil : DesignTokens.open, value: placement.contentHeight(.weather))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
@@ -153,12 +198,15 @@ struct IslandRootView: View {
 /// from where they will sit and nothing has to be placed anew while the shape is changing size.
 private struct IslandHeader: View {
     let state: IslandState
-    let files: FilesStore
-    let gifs: FilesStore
-    let spotify: SpotifyStore
-    let timer: TimerStore
-    let voice: VoiceNotesStore
+    let stores: IslandStores
     let expanded: Bool
+
+    private var files: FilesStore { stores.files }
+    private var gifs: FilesStore { stores.gifs }
+    private var spotify: SpotifyStore { stores.spotify }
+    private var timer: TimerStore { stores.timer }
+    private var voice: VoiceNotesStore { stores.voice }
+    private var weather: WeatherStore { stores.weather }
 
     var body: some View {
         let live: IslandTab? = voice.isRecording ? .voice : timer.isActive ? .timer : nil
@@ -205,7 +253,7 @@ private struct IslandHeader: View {
                     isExpanded: expanded,
                     action: { state.open(module) }
                 ) {
-                    glyph(for: module)
+                    glyph(for: module, on: side)
                 }
             }
             if side == .trailing {
@@ -236,14 +284,14 @@ private struct IslandHeader: View {
                 if module == .timer {
                     TimerCountdownText(store: timer)
                 } else if case .recording(let since) = voice.phase {
-                    VoiceElapsedText(since: since)
+                    VoiceElapsedText(since: since, color: DesignTokens.Chrome.recording)
                 }
             }
             .padding(edge == .leading ? .leading : .trailing, -8)
         }
     }
 
-    @ViewBuilder private func glyph(for module: IslandTab) -> some View {
+    @ViewBuilder private func glyph(for module: IslandTab, on side: HeaderSide) -> some View {
         switch module {
         case .files: filesIcon
         case .timer: timerIcon
@@ -254,7 +302,7 @@ private struct IslandHeader: View {
                 if !expanded, state.placement.notchWidth == nil, let title = spotify.nowPlaying?.title {
                     Text(title)
                         .font(.islandLabel)
-                        .foregroundStyle(DesignTokens.textSecondary)
+                        .foregroundStyle(DesignTokens.Chrome.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: 120, alignment: .trailing)
@@ -264,6 +312,13 @@ private struct IslandHeader: View {
                 }
                 spotifyIcon
             }
+        case .weather:
+            WeatherHeaderGlyph(store: weather, showsTemperature: !expanded, iconLeads: side == .leading,
+                               tint: iconTint(for: .weather, isLive: weather.current != nil))
+        case .calendar:
+            CalendarHeaderGlyph(store: stores.calendar, tint: iconTint(for: .calendar, isLive: !stores.calendar.remainingToday.isEmpty))
+        case .chat:
+            ChatHeaderGlyph(store: stores.chat, tint: iconTint(for: .chat, isLive: stores.chat.isReplying))
         }
     }
 
@@ -273,7 +328,23 @@ private struct IslandHeader: View {
         case .timer: timerSpokenLabel
         case .voice: voiceSpokenLabel
         case .spotify: spotifySpokenLabel
+        case .weather: weatherSpokenLabel
+        case .calendar: calendarSpokenLabel
+        case .chat: !expanded && stores.chat.isReplying ? "Chat, answering" : "Chat"
         }
+    }
+
+    private var calendarSpokenLabel: String {
+        let calendar = stores.calendar
+        guard !expanded, calendar.access == .allowed else { return "Calendar" }
+        guard let next = calendar.next else { return "Calendar, nothing coming up" }
+        return ["Calendar", next.title, calendar.countdown(to: next) ?? calendar.time(of: next)].joined(separator: ", ")
+    }
+
+    private var weatherSpokenLabel: String {
+        guard !expanded, let current = weather.current, let place = weather.place else { return "Weather" }
+        return ["Weather", weather.temperature(current.temperature), current.condition.map { "\($0.title) in \(place.name)" } ?? place.name]
+            .joined(separator: ", ")
     }
 
     // MARK: Files
@@ -299,7 +370,7 @@ private struct IslandHeader: View {
         if case .finished = timer.phase {
             Image(systemName: "bell.fill")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(DesignTokens.timer)
+                .foregroundStyle(DesignTokens.Chrome.timer)
                 .frame(width: 16, height: 16)
         } else if timer.isActive {
             TimerRing(store: timer)
@@ -327,7 +398,7 @@ private struct IslandHeader: View {
         let recording = voice.isRecording
         return Image(systemName: recording ? "mic.fill" : "mic")
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(recording ? DesignTokens.recording : iconTint(for: .voice, isLive: false))
+            .foregroundStyle(recording ? DesignTokens.Chrome.recording : iconTint(for: .voice, isLive: false))
             .frame(width: 16, height: 16)
     }
 
@@ -340,8 +411,10 @@ private struct IslandHeader: View {
 
     @ViewBuilder private var spotifyIcon: some View {
         if let nowPlaying = spotify.nowPlaying {
-            PlaybackBars(isAnimating: nowPlaying.isPlaying)
-                .foregroundStyle(nowPlaying.isPlaying ? DesignTokens.accent : iconTint(for: .spotify, isLive: true))
+            SpectrumBars(spectrum: spotify.spectrum, isPlaying: nowPlaying.isPlaying)
+                .foregroundStyle(iconTint(for: .spotify, isLive: true))
+                // Wider than the 16 pt glyphs beside it. It takes the difference from the slot's own padding.
+                .padding(.horizontal, (16 - DesignTokens.spectrumSize.width) / 2)
         } else {
             Image(systemName: "music.note")
                 .font(.system(size: 12, weight: .semibold))
@@ -359,8 +432,8 @@ private struct IslandHeader: View {
     /// Collapsed, an icon is bright while its module has something going on and dim otherwise.
     /// Expanded, brightness marks the selected module instead.
     private func iconTint(for tab: IslandTab, isLive: Bool) -> Color {
-        if expanded { return state.selectedTab == tab ? DesignTokens.textPrimary : DesignTokens.textTertiary }
-        return isLive ? DesignTokens.textPrimary : DesignTokens.glyph
+        if expanded { return state.selectedTab == tab ? DesignTokens.Chrome.textPrimary : DesignTokens.Chrome.textTertiary }
+        return isLive ? DesignTokens.Chrome.textPrimary : DesignTokens.Chrome.glyph
     }
 }
 
@@ -410,8 +483,8 @@ private struct ModuleSlot<Glyph: View>: View {
 
     private var fill: Color {
         guard isExpanded else { return .clear }
-        if isSelected { return DesignTokens.surfaceStrong }
-        return isHovered ? DesignTokens.surface : .clear
+        if isSelected { return DesignTokens.Chrome.surfaceStrong }
+        return isHovered ? DesignTokens.Chrome.surface : .clear
     }
 }
 
@@ -427,19 +500,19 @@ private struct IslandBackground: View {
             switch style {
             case .floating:
                 let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-                shape.fill(DesignTokens.background).overlay(shape.strokeBorder(DesignTokens.hairline))
+                shape.fill(DesignTokens.Chrome.background).overlay(shape.strokeBorder(DesignTokens.Chrome.hairline))
             case .notch:
                 // Drawn wider than the body by the flare, so the body's content width is unaffected.
                 let shape = NotchShape(flare: DesignTokens.notchFlare, bottomRadius: radius)
                 shape
-                    .fill(DesignTokens.background)
+                    .fill(DesignTokens.Chrome.background)
                     // A hairline that fades in down the sides, so the panel has an edge against dark windows
                     // while the top stays seamless with the notch and the screen's edge.
                     .overlay(
                         shape
                             .stroke(
                                 LinearGradient(
-                                    stops: [.init(color: .clear, location: 0.25), .init(color: DesignTokens.hairline, location: 1)],
+                                    stops: [.init(color: .clear, location: 0.25), .init(color: DesignTokens.Chrome.hairline, location: 1)],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),

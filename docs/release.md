@@ -26,7 +26,9 @@ step. This page covers the one-time setup it needs, and what it does.
   settings, for example `1.2`. `./frieren.sh publish` picks the patch. The build number (`CFBundleVersion`) is the
   commit count; nothing compares it.
 - Commit everything. `release` refuses to run with uncommitted changes, so every release maps to a commit.
-- Run `./frieren.sh test unit`, and the manual checks in the README.
+- Never reuse a version, and keep one copy of the app on a Mac, signed with the one certificate. AGENTS.md, "One copy
+  of Charm Notch on the Mac, one build per version", has the checks.
+- Run `./frieren.sh test unit`, and the manual checks in `docs/verification.md`.
 
 ## What `./frieren.sh release` does
 
@@ -44,9 +46,10 @@ If notarization is rejected, the command prints the `notarytool log` command tha
 
 ## Updates
 
-Installed copies update themselves from GitHub releases. The source repository is private and the app asks GitHub
-without signing in, so releases go to a separate **public** repository that holds only builds: the one named by
-`CharmUpdateRepository` in `Config/Info.plist`.
+Installed copies update themselves from GitHub releases. The app asks GitHub without signing in, so the releases must
+be on a **public** repository: the one named by `CharmUpdateRepository` in `Config/Info.plist`. Since 2.0 that is the
+source repository itself, `Peter-Dated-Projects/2026-12-08_charm-mac-notch`, which is public. (Copies before 2.0
+looked at `2026-12-13_charm-notch-releases`, which no longer exists, so they need 2.0 installed by hand once.)
 
 One-time setup:
 

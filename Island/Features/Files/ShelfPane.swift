@@ -155,7 +155,7 @@ struct ShelfPane<Content: View>: View {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = store.accepts.isEmpty
-        if !store.accepts.isEmpty { panel.allowedContentTypes = store.accepts }
+        if !store.accepts.isEmpty { panel.allowedContentTypes = store.accepts + (store.makesGIFsFromVideos ? [.movie] : []) }
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
         NSApp.activate()

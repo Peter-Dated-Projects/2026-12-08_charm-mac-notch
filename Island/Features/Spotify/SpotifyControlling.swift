@@ -51,6 +51,16 @@ enum SpotifyCommand: Equatable, Sendable {
     case seek(TimeInterval)
     /// 0–100.
     case setVolume(Int)
+    /// Plays a song, inside the list it came from when there is one, so what plays next comes from that list.
+    case play(uri: String, context: String?)
+    /// Plays a whole list from the top, or shuffled.
+    case playList(uri: String, shuffled: Bool)
+
+    /// What a Spotify URI looks like: `spotify:track:…`, `spotify:playlist:…`, `spotify:user:…:collection`.
+    /// Anything else is never sent to Spotify.
+    static func isSpotifyURI(_ text: String) -> Bool {
+        text.range(of: #"^spotify(:[A-Za-z0-9._-]+){2,4}$"#, options: .regularExpression) != nil
+    }
 }
 
 enum SpotifyError: Error, Equatable, Sendable {

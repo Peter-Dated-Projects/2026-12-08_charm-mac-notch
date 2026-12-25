@@ -24,6 +24,14 @@ enum DemoData {
     /// Words heard so far in a demo recording.
     static let liveText = "Okay, three things for tomorrow. Send the contract back to Priya, book the venue for the offsite, and"
 
+    /// A short exchange for the demo's Chat.
+    static let conversation = [
+        ChatMessage(role: .user, text: "What's on my list for tomorrow?"),
+        ChatMessage(role: .assistant, text: FakeChat.answer),
+        ChatMessage(role: .user, text: "Which one first?"),
+        ChatMessage(role: .assistant, text: "The contract: Priya is waiting on it, and it takes five minutes."),
+    ]
+
     /// Newest first: a short note, a long one that wraps, and an older one.
     static func voiceNotes(now: Date) -> [VoiceNote] {
         [

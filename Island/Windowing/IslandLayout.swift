@@ -6,7 +6,7 @@ struct IslandMetrics: Equatable {
     var collapsedSize = CGSize(width: 280, height: 44)
     var expandedWidth: CGFloat = 420
     /// Height of each tab's content, below the header. The island morphs between them.
-    var contentHeights: [IslandTab: CGFloat] = [.files: 304, .timer: 112, .voice: 220, .spotify: 150]
+    var contentHeights: [IslandTab: CGFloat] = [.files: 304, .timer: 112, .voice: 220, .spotify: 150, .weather: 232, .calendar: 196, .chat: 256]
     /// Gap between the menu-bar edge and a floating capsule. User-configurable.
     var topInset: CGFloat = 6
     /// Minimum distance kept from the screen edges.
@@ -15,6 +15,11 @@ struct IslandMetrics: Equatable {
     var notchEarWidth: CGFloat = 64
     /// Width of the middle of a floating capsule's header that belongs to neither tab.
     var floatingNeutralWidth: CGFloat = 56
+    /// The most module buttons one side of the header holds: half of the six the dock allows.
+    var slotsPerSide = 3
+    /// Room between the header and a tab's content, where the header's black fades into a coloured panel.
+    /// A black panel needs none.
+    var bodyTopInset: CGFloat = 0
 }
 
 /// The two halves of the header, either side of the neutral middle.
@@ -38,6 +43,8 @@ struct IslandPlacement: Equatable {
     var expanded: CGRect
     /// Width in the middle of the header that belongs to neither tab: the notch, or a gap in a floating capsule.
     var neutralWidth: CGFloat
+    /// Room between the header and a tab's content: see `IslandMetrics.bodyTopInset`.
+    var bodyTopInset: CGFloat
     /// Expanded height per tab, header included. Never more than `expanded.height`.
     private var heights: [IslandTab: CGFloat]
 
@@ -60,15 +67,18 @@ struct IslandPlacement: Equatable {
         // The header is the collapsed island, so every expanded height is that plus the tab's content.
         func placement(style: Style, centerX: CGFloat, top: CGFloat, collapsedSize: CGSize, neutralWidth: CGFloat) -> IslandPlacement {
             let collapsedWidth = min(collapsedSize.width, maxWidth)
-            let expandedWidth = min(max(metrics.expandedWidth, collapsedWidth), maxWidth)
+            // Wide enough for a full side of buttons either side of the middle, however wide the notch is.
+            let side = DesignTokens.headerSlotInset + CGFloat(metrics.slotsPerSide) * DesignTokens.headerSlotWidth
+            let expandedWidth = min(max(metrics.expandedWidth, collapsedWidth, neutralWidth + 2 * side), maxWidth)
             let heights = metrics.contentHeights.mapValues {
-                max(collapsedSize.height, min(collapsedSize.height + $0, top - lowestY))
+                max(collapsedSize.height, min(collapsedSize.height + metrics.bodyTopInset + $0, top - lowestY))
             }
             return IslandPlacement(
                 style: style,
                 collapsed: rect(centerX: centerX, top: top, width: collapsedWidth, height: collapsedSize.height),
                 expanded: rect(centerX: centerX, top: top, width: expandedWidth, height: heights.values.max() ?? collapsedSize.height),
                 neutralWidth: neutralWidth,
+                bodyTopInset: metrics.bodyTopInset,
                 heights: heights
             )
         }
@@ -96,6 +106,11 @@ struct IslandPlacement: Equatable {
     func expanded(_ tab: IslandTab) -> CGRect {
         let height = heights[tab] ?? expanded.height
         return CGRect(x: expanded.minX, y: expanded.maxY - height, width: expanded.width, height: height)
+    }
+
+    /// Height of `tab`'s content: its expanded body, less the header and the room kept above the content.
+    func contentHeight(_ tab: IslandTab) -> CGFloat {
+        max(0, expanded(tab).height - collapsed.height - bodyTopInset)
     }
 
     /// The island's body in the given state.

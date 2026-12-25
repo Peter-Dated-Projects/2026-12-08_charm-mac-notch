@@ -20,6 +20,10 @@ final class SpotifyStore {
     private(set) var status: SpotifyStatus = .connecting
     /// The command in flight, so its button can show it was pressed.
     private(set) var pendingCommand: SpotifyCommand?
+    /// Called when the song changes, so lists that depend on it (the queue, the history) can be read again.
+    @ObservationIgnored var onTrackChange: () -> Void = {}
+    /// Spotify's sound for the header's bars. It is told what every reading finds, and listens only while playing.
+    @ObservationIgnored let spectrum: SpotifySpectrum?
 
     @ObservationIgnored private let controller: SpotifyControlling
     @ObservationIgnored private let expandedInterval: Duration
@@ -34,12 +38,14 @@ final class SpotifyStore {
 
     init(
         controller: SpotifyControlling,
+        spectrum: SpotifySpectrum? = nil,
         expandedInterval: Duration = .seconds(2),
         collapsedInterval: Duration = .seconds(5),
         settleDelay: Duration = .milliseconds(350),
         now: @escaping () -> Date = Date.init
     ) {
         self.controller = controller
+        self.spectrum = spectrum
         self.expandedInterval = expandedInterval
         self.collapsedInterval = collapsedInterval
         self.settleDelay = settleDelay
@@ -74,10 +80,14 @@ final class SpotifyStore {
         }
     }
 
+    /// Spotify was switched off in Settings: nothing more is asked of it, and nothing listens to it.
     func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+        spectrum?.setPlaying(false)
     }
+
+    var isPolling: Bool { pollTask != nil }
 
     /// Switches cadence (about 2 s expanded, 5 s collapsed) and refreshes at once.
     func setExpanded(_ expanded: Bool) {
@@ -147,9 +157,18 @@ final class SpotifyStore {
         apply(result)
     }
 
+    /// The Spotify URI of the song loaded in the player, if any.
+    var currentTrackID: String? {
+        guard case .ready(let playback) = status else { return nil }
+        return playback.track?.id
+    }
+
     private func apply(_ newStatus: SpotifyStatus) {
+        let previous = currentTrackID
         updatedAt = now()
         status = newStatus
+        if currentTrackID != previous, currentTrackID != nil { onTrackChange() }
+        spectrum?.setPlaying(nowPlaying?.isPlaying == true)
     }
 
     static func status(for error: Error) -> SpotifyStatus {

@@ -63,7 +63,7 @@ struct SpotifyTabView: View {
 }
 
 /// A compact player: artwork beside the track and its controls, with the scrubber across the bottom.
-private struct SpotifyPlayerView: View {
+struct SpotifyPlayerView: View {
     let store: SpotifyStore
     let playback: SpotifyPlayback
 
@@ -143,9 +143,9 @@ private struct SpotifyPlayerView: View {
             } label: {
                 Image(systemName: playback.state == .playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(DesignTokens.background)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(.white.opacity(0.96)))
+                    .background(Circle().fill(DesignTokens.textPrimary))
                     .contentShape(Circle())
             }
             .buttonStyle(PressableStyle())

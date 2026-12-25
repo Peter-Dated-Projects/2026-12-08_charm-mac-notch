@@ -23,3 +23,8 @@ The licence text is at https://www.apache.org/licenses/LICENSE-2.0
 
 Cohere Transcribe 2.0 Nano, https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
 Apache License 2.0. Downloaded by the app on request (FluidInference's Core ML export); not bundled.
+
+MET Norway weather forecasts, https://api.met.no/
+Weather data from the Norwegian Meteorological Institute (MET Norway), Locationforecast 2.0, under the Creative
+Commons Attribution 4.0 International licence (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+Fetched by the app while Weather is on; not bundled.

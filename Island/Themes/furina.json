@@ -1,0 +1,43 @@
+{
+  "name": "Furina",
+  "dark": {
+    "ink": "#F1F5FF",
+    "accent": "#8FC4FF",
+    "base": [
+      "#050B26"
+    ],
+    "dusk": [
+      "#040818"
+    ],
+    "angle": 170,
+    "glows": [],
+    "art": "none",
+    "image": {
+      "file": "rainy-window.webp",
+      "x": 0.86,
+      "y": 0.62,
+      "strength": 0.72,
+      "zoom": 1.25,
+      "anchorBottom": true
+    }
+  },
+  "light": {
+    "ink": "#101A3D",
+    "accent": "#1F4FB8",
+    "base": [
+      "#EAF0FC"
+    ],
+    "dusk": [
+      "#1B2450"
+    ],
+    "angle": 170,
+    "glows": [],
+    "art": "none",
+    "image": {
+      "file": "rainy-window.webp",
+      "x": 0.86,
+      "y": 0.6,
+      "strength": 0.22
+    }
+  }
+}

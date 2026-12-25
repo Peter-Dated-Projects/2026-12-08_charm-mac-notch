@@ -43,6 +43,9 @@ Usage: ./frieren.sh <command>
                               Needs UI Automation permission; see README, "Testing".
   screenshots           Render every state to artifacts/screenshots/, and export the UI tests'
                         screenshots to artifacts/ui-screenshots/ if a UI test run exists.
+  themes                Open the theme lab (http://127.0.0.1:8765): edit a theme's colours and background
+                        image and see the real island rendered with them. Edits are kept as drafts until
+                        promoted. Ctrl-C to stop.
   package               Build a universal Release DMG in dist/, signed with the sign-key certificate.
                         Not notarized: other Macs need right-click > Open the first time.
   sign-key              Create the self-signed code-signing certificate in secrets/ if there is none, and
@@ -159,6 +162,28 @@ cmd_migrate_gifs() {
   build/migrate-gifs
 }
 
+# The theme lab's renderers, which its server starts and keeps running: built once, then one for dark and one for
+# light. Built apart from other builds, so testing or running the app never replaces them while they run.
+cmd_theme_build() {
+  DERIVED="build/ThemeLab.noindex"
+  mkdir -p "$LOGS"
+  if ! xcb build-for-testing >"$LOGS/themes-build.log" 2>&1; then
+    grep -E "error:|BUILD FAILED" "$LOGS/themes-build.log" | sort -u >&2 || true
+    die "build failed. Full log: $LOGS/themes-build.log"
+  fi
+}
+
+cmd_theme_worker() {
+  [ "$#" -eq 3 ] || die "usage: theme-worker <dark|light> <folder> <server pid> (./frieren.sh themes starts it)"
+  DERIVED="build/ThemeLab.noindex"
+  mkdir -p "$LOGS" "$RESULTS"
+  rm -rf "$RESULTS/themes-$1.xcresult"
+  TEST_RUNNER_ISLAND_THEME_LAB_LOOK="$1" TEST_RUNNER_ISLAND_THEME_LAB_WORKER="$2" \
+    TEST_RUNNER_ISLAND_THEME_LAB_PARENT="$3" TEST_RUNNER_ISLAND_THEME_IMAGES="$PWD/Tools/ThemeLab/images" \
+    xcb test-without-building -only-testing:IslandTests/SnapshotTests/testThemeLabWorker \
+    -resultBundlePath "$RESULTS/themes-$1.xcresult" >"$LOGS/themes-$1.log" 2>&1
+}
+
 # run_tests <name> <xcodebuild args...>
 run_tests() {
   local name="$1"
@@ -268,6 +293,8 @@ build_release() {
     || die "the Apple Events entitlement is missing, so Spotify control would fail"
   grep -q "com.apple.security.device.audio-input" <<<"$entitlements" \
     || die "the audio input entitlement is missing, so voice notes couldn't open the microphone"
+  grep -q "com.apple.security.personal-information.calendars" <<<"$entitlements" \
+    || die "the calendars entitlement is missing, so Calendar couldn't read events"
   if [ -n "$signing" ]; then
     codesign -d -r- "$RELEASE_APP" 2>&1 | grep -q "certificate leaf = H\"$(sign_identity | tr 'A-F' 'a-f')\"" \
       || die "the build isn't signed with the sign-key certificate"
@@ -438,7 +465,7 @@ command="${1:-help}"
 # Looked up once, before any output is sent to a log, so a missing certificate is reported here.
 SIGNING=""
 case "$command" in
-  build|run|test|screenshots|package|publish) SIGNING="$(signing_settings)" || exit 1 ;;
+  build|run|test|screenshots|theme-build|theme-worker|package|publish) SIGNING="$(signing_settings)" || exit 1 ;;
 esac
 
 case "$command" in
@@ -451,6 +478,9 @@ case "$command" in
   migrate-gifs) no_args "$@"; cmd_migrate_gifs ;;
   test) cmd_test "$@" ;;
   screenshots) no_args "$@"; cmd_screenshots ;;
+  themes) no_args "$@"; exec python3 -I Tools/ThemeLab/server.py ;;
+  theme-build) no_args "$@"; cmd_theme_build ;;
+  theme-worker) cmd_theme_worker "$@" ;;
   package) no_args "$@"; cmd_package ;;
   update-key) no_args "$@"; cmd_update_key ;;
   sign-key) no_args "$@"; cmd_sign_key ;;

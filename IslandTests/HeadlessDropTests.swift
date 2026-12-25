@@ -22,7 +22,7 @@ final class HeadlessDropTests: XCTestCase {
         // transparent.
         let tallest = environment.state.placement.expanded
         let size = CGSize(width: tallest.width + 2 * DesignTokens.shadowPadding, height: tallest.height + DesignTokens.shadowPadding)
-        let root = IslandRootView(state: environment.state, files: environment.files, gifs: environment.gifs, spotify: environment.spotify, timer: environment.timer, voice: environment.voice)
+        let root = IslandRootView(state: environment.state, stores: environment.stores)
             .frame(width: size.width, height: size.height)
         hostingView = NSHostingView(rootView: AnyView(root))
         hostingView.frame = CGRect(origin: .zero, size: size)
@@ -170,7 +170,7 @@ final class HeadlessDropTests: XCTestCase {
         try await drop(drag([try file("notes.txt")], at: onOpenIsland), at: onOpenIsland)
         await TestSupport.waitUntil { environment.gifs.errorMessage != nil }
         XCTAssertTrue(environment.gifs.items.isEmpty)
-        XCTAssertEqual(environment.gifs.errorMessage, "Skipped notes.txt: only GIFs go here.")
+        XCTAssertEqual(environment.gifs.errorMessage, "Skipped notes.txt: only GIFs and videos go here.")
     }
 
     func testDraggingOverAPaneDotSwitchesToThatPane() async throws {

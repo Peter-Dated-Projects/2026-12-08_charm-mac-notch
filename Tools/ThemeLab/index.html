@@ -1,0 +1,390 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Charm Notch theme lab</title>
+<style>
+  body { margin: 0; background: #77777a; color: #fff; font: 14px/1.4 -apple-system, sans-serif; }
+  main { display: block; padding: 0 24px 24px; }
+  h2 { margin: 28px 0 10px; font-size: 16px; }
+  header { position: sticky; top: 0; z-index: 1; background: #1c1c1e; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 24px; }
+  #banner { padding: 12px 24px; background: #3a3a3c; }
+  .draft #banner { background: #ffb020; color: #1c1300; }
+  .promoted #banner { background: #1f7a3d; }
+  #banner b { font-size: 18px; margin-right: 10px; }
+  #waiting { padding: 0 24px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: #ffc457; }
+  #waiting:empty { display: none; }
+  #waiting button { background: #ffb020; color: #1c1300; border: 0; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+  #ships { padding: 0 24px 10px; }
+  #ships summary { cursor: pointer; }
+  #ships div { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-top: 8px; max-height: 30vh; overflow: auto; }
+  [hidden] { display: none !important; }
+  /* Dark and light side by side, under the one set of controls. */
+  .looks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; align-items: start; }
+  fieldset { display: flex; gap: 16px; margin: 16px 0 10px; padding: 0; border: 0; }
+  .shots { display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
+  .shots img { width: min(100%, 440px); height: auto; }
+  .shots.stale { opacity: .45; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+  figure { margin: 0; width: 112px; background: #1c1c1e; border-radius: 10px; overflow: hidden; }
+  figure i, figure input { display: block; width: 100%; height: 56px; border: 0; padding: 0; cursor: pointer; }
+  figure i { cursor: default; }
+  figcaption { padding: 6px 8px; font-size: 12px; }
+  code { display: block; color: #bbb; }
+  .picture { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 10px 0; }
+  .placement { position: relative; width: 210px; height: 165px; overflow: hidden; border-radius: 0 0 12px 12px; }
+  .placement img { position: absolute; max-width: none; }
+  .placement::after { content: ""; position: absolute; inset: 0 0 auto; height: 18px; background: #000; }
+  #status { white-space: pre-wrap; }
+</style>
+
+<header>
+  <div id="banner" role="status"></div>
+  <div class="bar">
+    <label>Theme <select id="pick"></select></label>
+    <label>New draft <input id="name" size="14" placeholder="name"></label>
+    <button id="duplicate">Duplicate</button>
+    <button id="again">Render again</button>
+    <button id="promote">Promote</button>
+    <button id="discard">Discard draft</button>
+    <span id="status" role="status"></span>
+  </div>
+  <div id="waiting"></div>
+    <details id="ships"><summary></summary><div></div></details>
+</header>
+  <main id="main"></main>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "theme";
+const KINDS = { draft: "drafts", theme: "promoted", builtin: "builtin" };
+
+let data = { drafts: [], promoted: [], builtin: [], shipped: [] };
+let doc = null;              // the theme being edited: {kind, slug, theme, base}
+let pending = 0, edits = 0, rendering = false, failed = "", queue = Promise.resolve(), drawn = "", menu = "", list = "", editing = "dark";
+
+const post = async (path, body) => {
+  const reply = await fetch(path, { method: "POST", body: body instanceof Blob ? body : JSON.stringify(body) });
+  return { ok: reply.ok, ...await reply.json() };
+};
+const say = text => $("status").textContent = text;
+const idOf = item => item.slug ?? slug(item.name);
+const entry = () => doc && data[KINDS[doc.kind]].find(item => idOf(item) === doc.slug);
+const has = (kind, id) => data[KINDS[kind]].some(item => idOf(item) === id);
+
+// Opens what is on disk, dropping the copy held here.
+function open(kind, id) {
+  const item = data[KINDS[kind]].find(item => idOf(item) === id);
+  const theme = kind === "builtin" ? item : item.theme;
+  doc = { kind, slug: id, theme: theme && structuredClone(theme), base: kind === "draft" ? item.version : null };
+  drawn = "";
+  update();
+}
+
+async function refresh() {
+  if (pending) return;
+  const before = edits;
+  let next;
+  try { next = await (await fetch("/themes")).json(); } catch { return say("The theme lab server has stopped."); }
+  if (pending || edits !== before) return;
+  data = next;
+  const item = entry();
+  if (!item) {
+    if (doc) say(`"${doc.theme?.name ?? doc.slug}" is no longer there, so this is another theme.`);
+    const kind = Object.keys(KINDS).find(kind => data[KINDS[kind]].length);
+    return kind ? open(kind, idOf(data[KINDS[kind]][0])) : say("No themes yet.");
+  }
+  // Changed by someone else (an agent editing the file): take theirs.
+  if (doc.kind !== "builtin" && item.theme && (doc.kind === "draft" ? item.version !== doc.base : JSON.stringify(item.theme) !== JSON.stringify(doc.theme))) {
+    return open(doc.kind, doc.slug);
+  }
+  update();
+}
+
+function update() {
+  const item = entry(), kind = doc?.kind, name = doc?.theme?.name ?? doc?.slug;
+  document.body.className = kind === "draft" ? "draft" : kind === "theme" ? "promoted" : "";
+  document.title = kind === "draft" ? `● ${name} (not promoted)` : `${name} · theme lab`;
+  $("banner").replaceChildren(el("b", { textContent: kind === "draft" ? `NOT PROMOTED · ${name}` : kind === "theme" ? `PROMOTED · ${name}` : `BUILT IN · ${name}` }));
+  drawShips();
+
+  // Rebuilt only when it changes, so an open menu isn't closed under the pointer.
+  const groups = [["draft", "Not promoted"], ["theme", "Promoted"], ["builtin", "Built in"]].map(([kind, label]) =>
+    [kind, label, data[KINDS[kind]].map(item => [idOf(item), (kind === "draft" ? "● " : "") + (item.theme?.name ?? item.name ?? item.slug)])]);
+  if (menu !== JSON.stringify(groups)) {
+    menu = JSON.stringify(groups);
+    $("pick").replaceChildren(...groups.map(([kind, label, list]) =>
+      el("optgroup", { label }, ...list.map(([id, text]) => el("option", { value: `${kind}:${id}`, textContent: text })))));
+    $("waiting").replaceChildren(...(data.drafts.length ? ["Not promoted:"] : []), ...data.drafts.map(item => {
+      const button = el("button", { textContent: item.theme?.name ?? item.slug });
+      button.onclick = () => open("draft", item.slug);
+      return button;
+    }));
+  }
+  if (doc) $("pick").value = `${kind}:${doc.slug}`;
+
+  const current = item && kind !== "builtin" && item.rendered === item.version && !pending;
+  $("discard").hidden = $("promote").hidden = kind !== "draft";
+  $("promote").disabled = !current || rendering;
+  $("again").disabled = kind === "builtin" || rendering;
+  if (item?.error) say(item.error);
+
+  if (doc?.theme && drawn !== `${kind}:${doc.slug}`) { drawn = `${kind}:${doc.slug}`; draw(); }
+  for (const shots of document.querySelectorAll(".shots")) {
+    shots.hidden = kind === "builtin" || !item?.rendered;
+    shots.classList.toggle("stale", !current);
+    for (const image of shots.children) {
+      const src = `/renders/${kind}-${doc.slug}/${image.dataset.file}.png?${item?.rendered}`;
+      if (item?.rendered && image.getAttribute("src") !== src) image.src = src;
+    }
+  }
+  if (item && kind !== "builtin" && !item.error && item.rendered !== item.version && !pending && failed !== `${kind}:${item.version}`) render();
+}
+
+// Which themes the app ships. Ticking one writes Island/Themes, which the next build picks up.
+function drawShips() {
+  const themes = [...data.builtin.map(item => [slug(item.name), item.name]),
+    ...data.promoted.filter(item => !data.builtin.some(other => slug(other.name) === item.slug)).map(item => [item.slug, item.theme?.name ?? item.slug])];
+  const next = JSON.stringify([themes, data.shipped]);
+  if (next === list) return;
+  list = next;
+  $("ships").querySelector("summary").textContent = `In next version (${data.shipped.length})`;
+  $("ships").querySelector("div").replaceChildren(...themes.map(([id, name]) => {
+    const box = el("input", { type: "checkbox", checked: data.shipped.includes(id), disabled: id === "midnight" });
+    box.onchange = async () => {
+      const result = await post("/ship", { slug: id, on: box.checked });
+      say(result.ok ? `${name} ${box.checked ? "added to" : "removed from"} the next version.` : result.error);
+      list = "";
+      edits++;
+      refresh();
+    };
+    return el("label", { title: id === "midnight" ? "Always ships" : "" }, box, " " + name);
+  }));
+}
+
+async function render(fresh = false) {
+  const item = entry();
+  if (rendering || !item || doc.kind === "builtin") return;
+  const { kind, slug: id } = doc, seen = item.version;
+  rendering = true;
+  update();
+  const result = await post("/render", { kind, slug: id, fresh });
+  rendering = false;
+  if (!result.ok) failed = `${kind}:${seen}`;
+  say(result.ok ? "" : result.error);
+  refresh();
+}
+
+// Every change goes to the draft file at once, so closing or reloading the page loses nothing.
+function changed() {
+  edits++;
+  if (doc.kind !== "draft") {
+    let id = doc.slug;
+    if (doc.kind === "builtin") {
+      const name = doc.theme.name;
+      for (let n = 1; has("draft", id = slug(doc.theme.name = `${name} copy${n > 1 ? " " + n : ""}`)) || has("theme", id); n++);
+    } else if (has("draft", id)) {
+      open("draft", id);
+      return say("There's already a draft of this one, now open. Make your change here.");
+    }
+    doc = { kind: "draft", slug: id, theme: doc.theme, base: null };
+    drawn = `draft:${id}`;
+  }
+  const saving = doc;
+  pending++;
+  queue = queue.then(async () => {
+    const result = await post("/save", { slug: saving.slug, theme: saving.theme, base: saving.base });
+    pending--;
+    if (!result.ok) {
+      say(result.error);
+      // No version on disk matches this, so the next read reloads the same draft.
+      saving.base = undefined;
+      if (!pending) await refresh();
+      return;
+    }
+    saving.base = result.version;
+    say("");
+    if (!pending) await refresh();
+  });
+  update();
+}
+
+function swatch(label, list, key) {
+  const code = el("code", { textContent: list[key] });
+  const input = el("input", { type: "color", value: list[key], ariaLabel: label });
+  input.oninput = () => code.textContent = list[key] = input.value.toUpperCase();
+  input.onchange = changed;
+  return el("figure", {}, input, el("figcaption", {}, label, code));
+}
+
+function fixed(label, color) {
+  const chip = el("i");
+  chip.style.background = color;
+  return el("figure", {}, chip, el("figcaption", {}, label, el("code", { textContent: color })));
+}
+
+// Where the picture sits, drawn here as the app draws it, so a slider answers at once.
+function placement(variant) {
+  const box = el("div", { className: "placement", title: "Placement preview" }), image = variant.image;
+  box.style.background = variant.base[0];
+  if (!image) return { box, place: () => {} };
+  const picture = el("img", { src: "/images/" + encodeURIComponent(image.file), alt: "Background picture" });
+  const place = () => {
+    const width = 210, height = 165;
+    if (image.anchorBottom) {
+      const tall = width * picture.naturalHeight / picture.naturalWidth, top = height - tall + (image.offsetY ?? 0) * tall, start = Math.max(0, -top);
+      const mask = `linear-gradient(transparent ${start}px, #000 ${start + tall * 0.35}px)`;
+      return Object.assign(picture.style, { width: width + "px", height: tall + "px", left: (image.offsetX ?? 0) * width + "px", top: top + "px", opacity: image.strength, webkitMaskImage: mask });
+    }
+    picture.style.webkitMaskImage = "none";
+    const scale = (image.zoom ?? 1) * Math.max(width / picture.naturalWidth, height / picture.naturalHeight);
+    const w = picture.naturalWidth * scale, h = picture.naturalHeight * scale;
+    Object.assign(picture.style, { width: w + "px", height: h + "px", left: (width - w) * image.x + "px", top: (height - h) * image.y + "px", opacity: image.strength });
+  };
+  picture.onload = place;
+  box.append(picture);
+  return { box, place };
+}
+
+// One picture for both versions, placed the same in each. Only its strength is each version's own.
+function picture() {
+  const variant = doc.theme[editing], looks = [doc.theme.dark, doc.theme.light];
+  const { box, place } = placement(variant);
+  const row = el("div", { className: "picture" }, box);
+  const redraw = () => { changed(); drawControls(); update(); };
+  const file = el("input", { type: "file", accept: "image/*" });
+  file.onchange = async () => {
+    const chosen = file.files[0];
+    if (!chosen) return;
+    const result = await post("/image?name=" + encodeURIComponent(chosen.name), chosen);
+    if (!result.ok) return say(result.error);
+    for (const look of looks) look.image = { x: 0.5, y: 0.5, zoom: 1, strength: 0.7, ...look.image, file: result.file };
+    redraw();
+  };
+  row.append(el("label", {}, "Picture ", file));
+  const image = variant.image;
+  if (!image) return row;
+  const images = looks.map(look => look.image).filter(Boolean);
+  const anchor = el("input", { type: "checkbox", checked: Boolean(image.anchorBottom) });
+  anchor.onchange = () => { for (const each of images) each.anchorBottom = anchor.checked; redraw(); };
+  row.append(el("label", { title: "The full width, on the bottom edge, fading into the base colour above" }, anchor, " Anchor to bottom"));
+  // Anchored, the panel's width sets the size, and the picture is moved from the bottom edge.
+  const moves = image.anchorBottom
+    ? [["offsetX", "Left ↔ right", -0.5, 0.5], ["offsetY", "Up ↔ down", -0.5, 0.5]]
+    : [["zoom", "Size", 1, 3], ["x", "Left ↔ right", 0, 1], ["y", "Up ↔ down", 0, 1]];
+  const sliders = {};
+  for (const [key, label, min, max] of [...moves, ["strength", "Strength", 0, 1]]) {
+    const input = sliders[key] = el("input", { type: "range", min, max, step: 0.01 });
+    input.value = image[key] ?? (key.startsWith("offset") ? 0 : 1);
+    input.oninput = () => {
+      for (const each of key === "strength" ? [image] : images) {
+        each[key] = Number(input.value);
+        // At its smallest the picture fits one side of each panel exactly, leaving it nowhere to move that way.
+        if ((key === "x" || key === "y") && !each.anchorBottom && (each.zoom ?? 1) < 1.25) {
+          each.zoom = 1.25;
+        }
+      }
+      if (sliders.zoom) sliders.zoom.value = image.zoom ?? 1;
+      place();
+    };
+    input.onchange = changed;
+    row.append(el("label", {}, label + " ", input));
+  }
+  const remove = el("button", { textContent: "Remove picture" });
+  remove.onclick = () => { for (const look of looks) delete look.image; redraw(); };
+  row.append(remove);
+  return row;
+}
+
+// The one set of controls. Each version has its own colours, to stay readable, so a switch says which.
+function drawControls() {
+  const variant = doc.theme[editing];
+  const which = el("fieldset", { ariaLabel: "Version to edit" });
+  for (const [value, label] of [["dark", "Dark"], ["light", "Light"]]) {
+    const radio = el("input", { type: "radio", name: "look", value, checked: editing === value });
+    radio.onchange = () => { editing = value; drawControls(); $("controls").querySelector(`input[value=${value}]`).focus(); };
+    which.append(el("label", {}, radio, " " + label));
+  }
+  const swatches = el("div", { className: "swatches" });
+  variant.base.forEach((_, i) => swatches.append(swatch(variant.base.length > 1 ? `Base ${i + 1}` : "Base", variant.base, i)));
+  swatches.append(swatch("Ink", variant, "ink"), swatch("Accent", variant, "accent"));
+  variant.dusk.forEach((_, i) => swatches.append(swatch(variant.dusk.length > 1 ? `Dusk ${i + 1}` : "Dusk", variant.dusk, i)));
+  variant.glows.forEach((glow, i) => swatches.append(swatch(`Glow ${i + 1}`, glow, "color")));
+  if (editing === "dark") {
+    for (const [label, color] of [["Warning", "#FFB840"], ["Danger", "#FF736B"], ["Timer", "#FF9F0A"], ["Recording", "#FF453B"]]) swatches.append(fixed(label, color));
+  }
+  $("controls").replaceChildren(which, swatches, picture());
+}
+
+function column(title, shots) {
+  const images = el("div", { className: "shots" });
+  for (const [file, alt] of shots) {
+    const image = el("img", { alt });
+    image.dataset.file = file;
+    images.append(image);
+  }
+  return el("section", {}, el("h2", { textContent: title }), images);
+}
+
+function draw() {
+  const views = [["files", "Files"], ["spotify", "Spotify"], ["timer", "Running timer"], ["voice", "Voice"]];
+  $("main").replaceChildren(
+    el("div", { id: "controls" }),
+    el("div", { className: "looks" },
+      column("Dark", [...views.map(([file, alt]) => [file, `${alt}, dark`]), ["collapsed", "Collapsed notch"]]),
+      column("Light", views.map(([file, alt]) => [`${file}-light`, `${alt}, light`]))),
+  );
+  drawControls();
+}
+
+// A second click within 4 seconds, for what can't be taken back from the page.
+function armed(button, question) {
+  if (button.dataset.label) { clearTimeout(button.timer); button.textContent = button.dataset.label; delete button.dataset.label; return true; }
+  button.dataset.label = button.textContent;
+  button.textContent = question;
+  button.timer = setTimeout(() => { button.textContent = button.dataset.label; delete button.dataset.label; }, 4000);
+  return false;
+}
+
+$("pick").onchange = () => { const [kind, id] = $("pick").value.split(":"); say(""); open(kind, id); };
+$("again").onclick = () => { failed = ""; render(true); };
+$("duplicate").onclick = () => {
+  const name = $("name").value.trim(), id = slug(name);
+  if (!name || !doc?.theme) return say("Type a name for the new draft first.");
+  if (has("draft", id) || has("theme", id) || has("builtin", id)) return say("That name is taken.");
+  doc = { kind: "draft", slug: id, theme: { ...structuredClone(doc.theme), name }, base: null };
+  drawn = "";
+  $("name").value = "";
+  changed();
+};
+let replacing = false;
+$("promote").onclick = async () => {
+  const id = doc.slug, again = replacing && $("promote").dataset.label;
+  const result = await post("/promote", { slug: id, version: entry().version, replace: Boolean(again) });
+  replacing = Boolean(result.exists);
+  if (result.exists) return armed($("promote"), "Click again to replace the promoted one");
+  if (again) armed($("promote"));
+  if (!result.ok) return say(result.error);
+  doc = { kind: "theme", slug: id, theme: doc.theme };
+  drawn = "";
+  say("Promoted.");
+  refresh();
+};
+$("discard").onclick = async () => {
+  if (!armed($("discard"), `Click again to discard "${doc.theme?.name ?? doc.slug}"`)) return;
+  const result = await post("/discard", { slug: doc.slug });
+  say(result.ok ? "Discarded. A copy is in drafts/discarded/." : result.error);
+  doc = null;
+  refresh();
+};
+
+// Tells the server this page is open, so it keeps the renderers running.
+new EventSource("/alive");
+refresh();
+setInterval(refresh, 300);
+</script>

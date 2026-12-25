@@ -183,7 +183,7 @@ final class GIFStoreTests: XCTestCase {
         let store = makeStore()
         await store.add([try outside("ok.gif", gif: true), try outside("photo.png", gif: false)])
         XCTAssertEqual(store.items.map(\.name), ["ok.gif"])
-        XCTAssertEqual(store.errorMessage, "Skipped photo.png: only GIFs go here.")
+        XCTAssertEqual(store.errorMessage, "Skipped photo.png: only GIFs and videos go here.")
     }
 
     func testSmallWebGIFsWithTheSameNameKeepTheirOwnData() async throws {

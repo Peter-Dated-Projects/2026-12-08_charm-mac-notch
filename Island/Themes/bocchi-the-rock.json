@@ -1,0 +1,45 @@
+{
+  "name": "Bocchi the Rock",
+  "dark": {
+    "ink": "#FAF6F0",
+    "accent": "#F2CD5C",
+    "base": [
+      "#1A1620"
+    ],
+    "dusk": [
+      "#121016"
+    ],
+    "angle": 170,
+    "glows": [],
+    "art": "none",
+    "image": {
+      "file": "bocchi-the-rock.png",
+      "x": 0.5,
+      "y": 0.5,
+      "strength": 0.55,
+      "anchorBottom": true,
+      "offsetY": 0.31
+    }
+  },
+  "light": {
+    "ink": "#241E30",
+    "accent": "#7A5600",
+    "base": [
+      "#E6E4F2"
+    ],
+    "dusk": [
+      "#3A3450"
+    ],
+    "angle": 170,
+    "glows": [],
+    "art": "none",
+    "image": {
+      "file": "bocchi-the-rock.png",
+      "x": 0.5,
+      "y": 0.5,
+      "strength": 0.55,
+      "anchorBottom": true,
+      "offsetY": 0.31
+    }
+  }
+}

@@ -25,7 +25,8 @@ struct ShelfItem: Identifiable, Equatable {
 /// collide. A file on the same disk is copied, which APFS does as a clone: instant, no extra space until one side
 /// changes, and it stays put when the original moves or is deleted. A file on another disk, such as an external
 /// drive, would be a real copy, so it is linked instead and is unavailable while that disk is away. The GIFs
-/// shelf always keeps a local GIF, optimized for sharing, plus a small video preview when possible.
+/// shelf always keeps a local GIF, optimized for sharing, plus a small video preview when possible. A video dropped
+/// there waits in `videoDraft` while its GIF's settings are chosen.
 @MainActor
 @Observable
 final class FilesStore {
@@ -34,6 +35,8 @@ final class FilesStore {
     var isAdding: Bool { pendingAdds > 0 }
     private var pendingAdds = 0
     private(set) var errorMessage: String?
+    /// A video on the GIFs shelf, being made into a GIF; nothing is kept until `keepVideoGIF()`.
+    private(set) var videoDraft: VideoGIFDraft?
 
     @ObservationIgnored let directory: URL
     /// The kinds of file kept here, such as GIFs only. Empty keeps anything.
@@ -73,11 +76,19 @@ final class FilesStore {
 
     var totalSize: Int64 { items.compactMap(\.size).reduce(0, +) }
 
+    /// The GIFs shelf makes GIFs from videos.
+    var makesGIFsFromVideos: Bool { accepts == [.gif] }
+
     // MARK: Loading
 
     func reload() {
         let folders = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
         items = folders.compactMap(Self.item(in:)).sorted { $0.addedAt > $1.addedAt }
+        // A video's setup still open when the app quit leaves its working folder behind.
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        where name.hasPrefix(".video-") && name != videoDraft?.folder.lastPathComponent {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
     }
 
     private static func item(in folder: URL) -> ShelfItem? {
@@ -163,10 +174,19 @@ final class FilesStore {
     func add(_ urls: [URL]) async {
         let root = directory.standardizedFileURL.path + "/"
         let fresh = urls.filter { $0.isFileURL && !$0.standardizedFileURL.path.hasPrefix(root) }
-        let sources = fresh.filter(isAccepted)
-        let refused = fresh.filter { !isAccepted($0) }.map(\.lastPathComponent)
+        let videos = makesGIFsFromVideos ? fresh.filter { Self.type(of: $0)?.conforms(to: .movie) == true } : []
+        let sources = fresh.filter { isAccepted($0) && !videos.contains($0) }
+        let refused = fresh.filter { !isAccepted($0) && !videos.contains($0) }.map(\.lastPathComponent)
+        let note = [
+            refused.isEmpty ? nil : refusal(refused),
+            videos.count > 1 ? "One video at a time: skipped \(videos.dropFirst().map(\.lastPathComponent).joined(separator: ", "))." : nil,
+        ].compactMap { $0 }.joined(separator: " ")
+        if let video = videos.first {
+            videoDraft?.discard()
+            videoDraft = VideoGIFDraft(video: video, folder: directory.appendingPathComponent(".video-\(UUID().uuidString)", isDirectory: true))
+        }
         guard !sources.isEmpty else {
-            if !refused.isEmpty { errorMessage = refusal(refused) }
+            errorMessage = note.isEmpty ? nil : note
             return
         }
         pendingAdds += 1
@@ -206,19 +226,54 @@ final class FilesStore {
             }
             return failed
         }.value
-        errorMessage = !failed.isEmpty ? "Couldn't add \(failed.joined(separator: ", "))." : refused.isEmpty ? nil : refusal(refused)
+        errorMessage = !failed.isEmpty ? "Couldn't add \(failed.joined(separator: ", "))." : note.isEmpty ? nil : note
         reload()
+    }
+
+    /// Keeps the GIF made from the video as it is: it already fits the size chosen, so Balanced leaves it alone.
+    func keepVideoGIF() async {
+        guard let draft = videoDraft, case .ready(let gif) = draft.state else { return }
+        videoDraft = nil
+        pendingAdds += 1
+        defer { pendingAdds -= 1 }
+        let id = "\(Int64(now().timeIntervalSince1970 * 1000))-\(UUID().uuidString)"
+        let folder = directory.appendingPathComponent(id, isDirectory: true)
+        let working = directory.appendingPathComponent(".import-\(id)", isDirectory: true)
+        let name = draft.name
+        let kept = await Task.detached(priority: .utility) {
+            do {
+                try FileManager.default.createDirectory(at: working, withIntermediateDirectories: true)
+                try await GIFStorage.keep(gif.url, at: working.appendingPathComponent(name), balances: false)
+                try FileManager.default.moveItem(at: working, to: folder)
+                return true
+            } catch {
+                try? FileManager.default.removeItem(at: working)
+                return false
+            }
+        }.value
+        draft.discard()
+        errorMessage = kept ? nil : "Couldn't add \(name)."
+        reload()
+    }
+
+    /// Closes the video's setup, keeping nothing.
+    func discardVideoGIF() {
+        videoDraft?.discard()
+        videoDraft = nil
     }
 
     private func isAccepted(_ url: URL) -> Bool {
         guard !accepts.isEmpty else { return true }
-        let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: url.pathExtension)
-        return type.map { type in accepts.contains { type.conforms(to: $0) } } ?? false
+        return Self.type(of: url).map { type in accepts.contains { type.conforms(to: $0) } } ?? false
+    }
+
+    private nonisolated static func type(of url: URL) -> UTType? {
+        (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: url.pathExtension)
     }
 
     private func refusal(_ names: [String]) -> String {
-        let kind = accepts.first?.preferredFilenameExtension?.uppercased() ?? "kept here"
-        return "Skipped \(names.joined(separator: ", ")): only \(kind)s go here."
+        let kind = makesGIFsFromVideos ? "GIFs and videos" : (accepts.first?.preferredFilenameExtension?.uppercased()).map { "\($0)s" } ?? "files kept here"
+        return "Skipped \(names.joined(separator: ", ")): only \(kind) go here."
     }
 
     func dismissError() {

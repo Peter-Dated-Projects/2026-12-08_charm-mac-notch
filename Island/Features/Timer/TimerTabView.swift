@@ -346,10 +346,10 @@ struct TimerRing: View {
         TimelineView(CountdownSchedule(store.phase)) { context in
             let isPaused = if case .paused = store.phase { true } else { false }
             ZStack {
-                Circle().stroke(DesignTokens.timer.opacity(0.25), lineWidth: 2.5)
+                Circle().stroke(DesignTokens.Chrome.timer.opacity(0.25), lineWidth: 2.5)
                 Circle()
                     .trim(from: 0, to: store.progress(at: context.date))
-                    .stroke(DesignTokens.timer, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .stroke(DesignTokens.Chrome.timer, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: size - 2.5, height: size - 2.5)
@@ -371,7 +371,7 @@ struct TimerCountdownText: View {
             Text(text)
                 // From an hour up, h:mm:ss steps down to the caption size so even 23:59:59 clears a notch.
                 .font((store.remaining(at: context.date) >= 3600 ? Font.islandCaption.weight(.semibold) : .islandTitle).monospacedDigit())
-                .foregroundStyle(DesignTokens.timer)
+                .foregroundStyle(DesignTokens.Chrome.timer)
                 .opacity(isPaused ? 0.55 : 1)
                 .fixedSize()
         }
@@ -394,16 +394,15 @@ struct TimerOutline: View {
         // About a point of stroke per redraw: 20 a second for a one-minute timer, about one a second for fifteen.
         // Paused or with reduced motion it holds still.
         let interval = max(1.0 / 20, store.duration / 1000)
-        TimelineView(.animation(minimumInterval: interval, paused: !isRunning || reduceMotion)) { context in
-            let path = OutlinePath(style: style, cornerRadius: cornerRadius, inset: Self.inset)
-            ZStack {
-                path.stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
-                path.trim(from: 0, to: store.progress(at: context.date))
-                    .stroke(DesignTokens.timer.opacity(isRunning ? 1 : 0.55), style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
-            }
+        // Held still, it shows the moment this body was worked out: a paused timer's progress doesn't change.
+        FrameCanvas(framesPerSecond: Float(1 / interval), isAnimating: isRunning && !reduceMotion, heldDate: Date()) {
+            [store, style, cornerRadius] context, size, date in
+            let path = OutlinePath(style: style, cornerRadius: cornerRadius, inset: Self.inset).path(in: CGRect(origin: .zero, size: size))
+            let stroke = StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round)
+            context.stroke(path, with: .color(Color.white.opacity(0.12)), style: stroke)
+            context.stroke(path.trimmedPath(from: 0, to: store.progress(at: date)),
+                           with: .color(DesignTokens.Chrome.timer.opacity(isRunning ? 1 : 0.55)), style: stroke)
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 

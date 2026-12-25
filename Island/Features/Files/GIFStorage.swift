@@ -9,13 +9,14 @@ enum GIFStorage {
     static let importMarker = ".balanced-v1"
     private static let balancedThreshold = 500_000
 
+    /// `balances: false` keeps the GIF as it is, for one already made to a size.
     @discardableResult
-    static func keep(_ source: URL, at destination: URL) async throws -> Bool {
+    static func keep(_ source: URL, at destination: URL, balances: Bool = true) async throws -> Bool {
         let source = source.resolvingSymlinksInPath()
         let bytes = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         let candidate = destination.deletingLastPathComponent().appendingPathComponent(".balanced-\(UUID().uuidString).gif")
         let compressed: Bool
-        if bytes >= balancedThreshold, let frames = GIFFrames(source), writeBalanced(frames, to: candidate),
+        if balances, bytes >= balancedThreshold, let frames = GIFFrames(source), writeBalanced(frames, to: candidate),
            let smaller = try? candidate.resourceValues(forKeys: [.fileSizeKey]).fileSize,
            smaller <= bytes * 9 / 10, let result = GIFFrames(candidate), frames.samePlayback(as: result) {
             try FileManager.default.moveItem(at: candidate, to: destination)
@@ -147,9 +148,9 @@ struct GIFFrames {
     }
 }
 
-/// Median-cut palette from four small samples across the loop. A fixed palette avoids colors flickering as the
+/// Median-cut palette from a few small samples across the loop. A fixed palette avoids colors flickering as the
 /// animation moves, and adapts to the GIF's actual colors rather than posterizing each RGB channel independently.
-private enum GIFPalette {
+enum GIFPalette {
     struct ColorBin {
         let red: Int
         let green: Int
@@ -158,11 +159,18 @@ private enum GIFPalette {
         subscript(_ channel: Int) -> Int { channel == 0 ? red : channel == 1 ? green : blue }
     }
 
+    /// Balanced's 32 colors from four frames. Nil when the GIF already has no more than that.
     static func make(from frames: GIFFrames, context: CIContext) -> CIImage? {
-        var histogram: [Int: Int] = [:]
         let samples = min(4, frames.count)
-        for sample in 0..<samples {
-            guard let image = frames.image(at: sample * (frames.count - 1) / (samples - 1)) else { return nil }
+        let images = (0..<samples).compactMap { frames.image(at: $0 * (frames.count - 1) / (samples - 1)) }
+        guard images.count == samples else { return nil }
+        return make(from: images, colors: 32, context: context, leavesSmallAlone: true)
+    }
+
+    /// Up to `colors` colors from opaque pixels of `images`. With `leavesSmallAlone`, nil when they hold no more.
+    static func make(from images: [CIImage], colors: Int, context: CIContext, leavesSmallAlone: Bool = false) -> CIImage? {
+        var histogram: [Int: Int] = [:]
+        for image in images {
             let scale = min(1, 120 / max(image.extent.width, image.extent.height))
             let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             let width = max(1, Int(small.extent.width)), height = max(1, Int(small.extent.height))
@@ -174,11 +182,11 @@ private enum GIFPalette {
             }
         }
         // A small existing palette is already as compact as this recipe; leave it alone.
-        guard histogram.count > 32 else { return nil }
+        guard !histogram.isEmpty, !leavesSmallAlone || histogram.count > colors else { return nil }
         var boxes = [histogram.keys.sorted().map { key in
             ColorBin(red: ((key >> 10) & 31) * 8 + 4, green: ((key >> 5) & 31) * 8 + 4, blue: (key & 31) * 8 + 4, weight: histogram[key, default: 0])
         }]
-        while boxes.count < 32 {
+        while boxes.count < colors {
             var best: (index: Int, channel: Int, score: Int)?
             for (index, box) in boxes.enumerated() where box.count > 1 {
                 let ranges = (0..<3).map { channel -> Int in

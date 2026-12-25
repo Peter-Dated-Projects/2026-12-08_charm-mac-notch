@@ -13,7 +13,10 @@ const sections: { title: string; items: Item[] }[] = [
       { title: "Files", icon: Icon.Tray, path: "open/files" },
       { title: "Timer", icon: Icon.Clock, path: "open/timer" },
       { title: "Spotify", icon: Icon.Music, path: "open/spotify" },
-    ],
+      { title: "Weather", icon: Icon.CloudSun, path: "open/weather" },
+      { title: "Calendar", icon: Icon.Calendar, path: "open/calendar" },
+      { title: "Chat", icon: Icon.SpeechBubble, path: "open/chat" },
+        ],
   },
   {
     title: "Timer",
