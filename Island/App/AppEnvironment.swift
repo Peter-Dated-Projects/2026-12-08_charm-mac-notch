@@ -202,7 +202,7 @@ final class AppEnvironment {
         state.liveModule = { [timer, voice] in voice.isRecording ? .voice : timer.isActive ? .timer : nil }
         // Keep Voice visible during recording and the final pass. Explicit dismissal still works.
         state.holdsOpen = { [weak state, voice, preferences] in
-            voice.isRecording || (state?.selectedTab == .voice && preferences.voiceOpensDuringTranscription && voice.phase == .transcribing)
+            voice.isRecording || voice.phase == .starting || (state?.selectedTab == .voice && preferences.voiceOpensDuringTranscription && voice.phase == .transcribing)
         }
         voice.onTranscriptionBegan = { [preferences, panelController, state, voiceShortcuts] in
             guard preferences.voiceOpensDuringTranscription else { return }
@@ -219,7 +219,7 @@ final class AppEnvironment {
         voice.onRecordingFailed = showVoice
         // Push-to-talk: record while the shortcut is held, transcribe on release. Focus stays in the user's app.
         voiceShortcuts.onPress = { [voice] in
-            guard voice.model == .ready, voice.phase == .idle else { return showVoice() }
+            guard voice.model == .ready, voice.phase == .idle || voice.phase == .starting else { return showVoice() }
             voice.holdRecord()
         }
         voiceShortcuts.onRelease = { [voice] discard in
@@ -230,7 +230,7 @@ final class AppEnvironment {
         voiceShortcuts.isLatched = { [voice] in voice.isHandsFree }
         // Held for longer than a tap, or tapped twice: now the recording is shown.
         voiceShortcuts.onCommit = { [voice] in
-            if voice.isRecording { voice.onTranscriptionBegan() }
+            if voice.isRecording || voice.phase == .starting { voice.onTranscriptionBegan() }
         }
         // A finished timer opens the island on itself, without taking keyboard focus, and rings once.
         timer.onFinish = { [state, isUITesting = configuration.isUITesting] in

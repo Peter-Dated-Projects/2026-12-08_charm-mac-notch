@@ -75,6 +75,70 @@ final class VoiceTests: XCTestCase {
         XCTAssertFalse(voice.isHandsFree)
     }
 
+    /// The notice that macOS switched the listener off isn't a key event; treating it as one raised, and the
+    /// shortcut stayed dead.
+    func testTheTapSwitchedOffNoticeIsNotReadAsAnEvent() throws {
+        let event = try XCTUnwrap(CGEvent(source: nil))
+        for type in [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput] {
+            event.type = type
+            XCTAssertGreaterThan(ChordListener.time(of: event, type: type), 0)
+        }
+    }
+
+    func testAPressWhileTheMicrophoneIsStillOpeningIsNotLost() async {
+        let (store, recorder) = makeStore()
+        var opened: CheckedContinuation<Void, Never>?
+        var shown = 0
+        recorder.beforeStart = { await withCheckedContinuation { opened = $0 } }
+        store.onTranscriptionBegan = { shown += 1 }
+
+        store.holdRecord()
+        await TestSupport.waitUntil { opened != nil }
+        XCTAssertEqual(store.phase, .starting)
+        XCTAssertEqual(shown, 1, "Voice comes into view without waiting for the microphone")
+        store.releaseRecord()
+        XCTAssertEqual(store.problem, .releasedEarly)
+
+        store.holdRecord()
+        XCTAssertNil(store.problem)
+        opened?.resume()
+        await TestSupport.waitUntil { store.isRecording }
+        XCTAssertTrue(store.isRecording, "the second press takes over the microphone the first asked for")
+        store.discard()
+    }
+
+    /// Opt-in, because it opens this Mac's real microphone: `TEST_RUNNER_REAL_MICROPHONE=1 ./frieren.sh test unit`.
+    /// Also checks the main thread keeps running while the microphone opens. The audio is thrown away.
+    func testTheRealMicrophoneOpensOffTheMainThreadAndRecords() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["REAL_MICROPHONE"] != nil)
+        try XCTSkipUnless(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)
+        let recorder = MicrophoneRecorder()
+        // The system default, the built-in microphone by name, then the default again after a close.
+        for uid in [nil, "BuiltInMicrophoneDevice", nil] {
+            recorder.inputDeviceUID = uid
+            var longestStall = 0.0
+            let ticker = Task { @MainActor in
+                var last = ProcessInfo.processInfo.systemUptime
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(10))
+                    let now = ProcessInfo.processInfo.systemUptime
+                    longestStall = max(longestStall, now - last)
+                    last = now
+                }
+            }
+            let asked = ProcessInfo.processInfo.systemUptime
+            let started = try await recorder.start(while: { true })
+            let opening = ProcessInfo.processInfo.systemUptime - asked
+            try await Task.sleep(for: .seconds(1))
+            ticker.cancel()
+            let samples = recorder.stop()
+            print("microphone \(uid ?? "default"): opened in \(opening) s, longest main-thread stall \(longestStall) s, \(samples.count) samples")
+            XCTAssertTrue(started)
+            XCTAssertGreaterThan(samples.count, CohereTranscriber.sampleRate / 2)
+            XCTAssertLessThan(longestStall, 0.2)
+        }
+    }
+
     // MARK: Hands-free
 
     /// An environment with the shortcut on, and the shortcut's caller.

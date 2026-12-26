@@ -599,6 +599,11 @@ final class SnapshotTests: XCTestCase {
     }
 
     func testVoiceTranscribing() async throws {
+        try await render("voice-starting", arguments: demo(.notchless), expand: .voice) { environment in
+            (environment.recorder as? FakeAudioRecorder)?.beforeStart = { try? await Task.sleep(for: .seconds(60)) }
+            Task { await environment.voice.record() }
+            await TestSupport.waitUntil { environment.voice.phase == .starting }
+        }
         try await render("voice-transcribing", arguments: demo(.notchless, "--demo-voice=transcribing"), expand: .voice)
     }
 
