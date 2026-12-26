@@ -454,22 +454,22 @@ private struct ModuleSlot<Glyph: View>: View {
     @State private var isHovered = false
 
     var body: some View {
-        // The slot is `headerSlotWidth` wide: a 28 pt capsule with 2 pt either side, so neighbours sit 4 pt apart.
-        let capsuleInset = (DesignTokens.headerSlotWidth - 28) / 2
+        // The slot is `headerSlotWidth` wide: a 28 pt rounded rectangle with 2 pt either side, so neighbours sit 4 pt apart.
+        let fillInset = (DesignTokens.headerSlotWidth - 28) / 2
         Button(action: action) {
             glyph
                 .padding(.horizontal, 6)
                 // Anchored to the outer edge, so a glyph too wide for its slot spills inward, never off the island.
                 .frame(minWidth: 28, minHeight: 24, alignment: Alignment(horizontal: edge, vertical: .center))
-                .background(Capsule().fill(fill))
-                .padding(.horizontal, capsuleInset)
+                .background(RoundedRectangle(cornerRadius: DesignTokens.rowRadius, style: .continuous).fill(fill))
+                .padding(.horizontal, fillInset)
                 // Filling, it is exactly its side's width even when a long title overflows it.
                 .frame(minWidth: fillsEar ? 0 : nil, maxWidth: fillsEar ? .infinity : nil, maxHeight: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .frame(width: isVisible ? nil : 0)
-        // Hidden, it is cut to nothing. Shown, a track title may run past it into the capsule's empty middle.
+        // Hidden, it is cut to nothing. Shown, a track title may run past it into the header's empty middle.
         .clipShape(Rectangle().inset(by: isVisible ? -160 : 0))
         .opacity(isVisible ? 1 : 0)
         .allowsHitTesting(isVisible)
