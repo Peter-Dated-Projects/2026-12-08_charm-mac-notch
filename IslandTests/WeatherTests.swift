@@ -248,6 +248,7 @@ final class WeatherTests: XCTestCase {
         XCTAssertTrue(calm.outlook?.hasPrefix("Light snow") == true)
 
         let windy = await store(wind: 9)
+        windy.unit = .celsius  // Not the Mac's own unit, which is °F on a US one.
         XCTAssertTrue(windy.isWindy)
         XCTAssertEqual(windy.scene, WeatherScene(sky: .snow, windy: true))
         XCTAssertEqual(windy.outlook, "Windy, 32 km/h wind")
@@ -337,6 +338,7 @@ final class WeatherTests: XCTestCase {
         store.setContact("me@example.com")
         await store.refreshIfNeeded()
         XCTAssertNil(store.forecast, "nowhere to ask about")
+        store.unit = .celsius  // Not the Mac's own unit, which is °F on a US one.
 
         store.setPlace(FakeWeather.place)
         await TestSupport.waitUntil { store.forecast != nil }

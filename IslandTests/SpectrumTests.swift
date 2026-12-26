@@ -98,7 +98,8 @@ final class SpectrumTests: XCTestCase {
         let segments = SpectrumBars.segments(bars, size: view.bounds.size, scale: window.backingScaleFactor, playing: true)
         XCTAssertEqual(segments.count, DesignTokens.spectrumBars * 4, "four parts a bar while playing")
         XCTAssertEqual(view.partFrames, segments.map { CGRect(x: $0.x, y: $0.bottom, width: $0.width, height: max(0, $0.top - $0.bottom)) })
-        XCTAssertGreaterThan(view.partFrames[3 * 4 + 1].height, 0, "a silent bar still shows a point of itself")
+        // Which part carries the point depends on the screen's scale; the dim peak above it doesn't count.
+        XCTAssertGreaterThan(view.partFrames[3 * 4 + 1...3 * 4 + 3].map(\.height).reduce(0, +), 0, "a silent bar still shows a point of itself")
         XCTAssertEqual(SpectrumBars.segments(bars, size: view.bounds.size, scale: 2, playing: false).map(\.part), Array(repeating: .foreground, count: 5))
         XCTAssertNil(view.hitTest(CGPoint(x: 5, y: 5)))
         XCTAssertFalse(view.needsPanelToBecomeKey)
