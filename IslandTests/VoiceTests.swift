@@ -129,6 +129,24 @@ final class VoiceTests: XCTestCase {
         XCTAssertTrue(environment.recorder.samples(from: 0).isEmpty, "the mic is off")
     }
 
+    /// Opening the microphone holds up the main thread, so the first tap's release is handled long after it happened.
+    func testADoubleTapStillLatchesWhenTheAppIsBusyOpeningTheMicrophone() async throws {
+        let (environment, caller) = try handsFreeEnvironment()
+        let voice = environment.voice
+        let pressed = ProcessInfo.processInfo.systemUptime
+
+        caller.trigger(.pressed, at: pressed)
+        await TestSupport.waitUntil { voice.isRecording }
+        try await Task.sleep(for: .milliseconds(400))  // past the tap limit, its timer included
+        caller.trigger(.released, at: pressed + 0.08)
+        caller.trigger(.pressed, at: pressed + 0.2)
+        caller.trigger(.released, at: pressed + 0.28)
+
+        XCTAssertTrue(voice.isRecording)
+        XCTAssertTrue(voice.isHandsFree)
+        voice.discard()
+    }
+
     func testALoneTapKeepsNothingAndShowsNothing() async throws {
         let (environment, caller) = try handsFreeEnvironment()
         let voice = environment.voice

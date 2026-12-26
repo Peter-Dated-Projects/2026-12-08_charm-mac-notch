@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 
 @MainActor
@@ -30,7 +31,7 @@ final class VoiceShortcutSettings {
     private enum Press {
         case up
         /// Held: recording until release.
-        case down(since: ContinuousClock.Instant)
+        case down(since: TimeInterval)
         /// Let go after a tap. The recording goes on while a second tap may still come.
         case tapped
         /// The second tap, still down. Letting go changes nothing.
@@ -148,13 +149,13 @@ final class VoiceShortcutSettings {
 
     /// Held, the shortcut records until it is let go. Tapped twice, with hands-free on, it records until it is
     /// pressed again. A press that is already down arriving again (key repeat) changes nothing.
-    private func handle(_ phase: ShortcutPhase) {
+    private func handle(_ phase: ShortcutPhase, at time: TimeInterval) {
         // The recording a double-tap left running has ended some other way, so this is a new press.
         if case .latched = press, phase == .pressed, !isLatched() { press = .up }
 
         switch (phase, press) {
         case (.pressed, .up):
-            press = .down(since: .now)
+            press = .down(since: time)
             // Without hands-free there are no taps to wait for.
             isCommitted = !handsFree
             onPress()
@@ -167,8 +168,9 @@ final class VoiceShortcutSettings {
         case (.pressed, .latched):
             press = .stopping
         case (.released, .down(let since)):
-            // The clock decides, not whether the timer got to run: a held press is never thrown away as a tap.
-            if handsFree, !isCommitted, ContinuousClock.now - since < tapLimit {
+            // The keys' own times decide, not when the app or its timer got to run: opening the microphone can
+            // hold both up for longer than a tap.
+            if handsFree, .seconds(time - since) < tapLimit {
                 press = .tapped
                 after(doubleTapWindow) { $0.tapWasAlone() }
             } else {
@@ -241,7 +243,7 @@ final class VoiceShortcutSettings {
             return true
         }
         do {
-            try registrar.register(value) { [weak self] in self?.handle($0) }
+            try registrar.register(value) { [weak self] in self?.handle($0, at: $1) }
             endHold()
             registered = value
             clearError()

@@ -118,6 +118,10 @@ struct GlobalShortcut: Codable, Equatable {
     }
 }
 
+/// `time` is when the key moved, in seconds since startup, not when the app got to it: opening the microphone holds
+/// up the main thread for longer than a tap lasts.
+typealias ShortcutHandler = @MainActor (_ phase: ShortcutPhase, _ time: TimeInterval) -> Void
+
 /// A push-to-talk chord going down, coming up, or interrupted by another key.
 enum ShortcutPhase: Equatable {
     case pressed
@@ -128,7 +132,7 @@ enum ShortcutPhase: Equatable {
 @MainActor
 protocol GlobalShortcutRegistering: AnyObject {
     /// Replaces the last registration only if the new chord was accepted.
-    func register(_ shortcut: GlobalShortcut, handler: @escaping @MainActor (ShortcutPhase) -> Void) throws
+    func register(_ shortcut: GlobalShortcut, handler: @escaping ShortcutHandler) throws
     func unregister()
     /// Called only from the user's explicit permission button in Settings.
     func requestInputMonitoring() -> Bool
@@ -154,7 +158,7 @@ final class SystemGlobalShortcut: GlobalShortcutRegistering {
     private var chordListener: ChordListener?
     private var serial: UInt32 = 0
     private var activeID: UInt32?
-    private var handler: (@MainActor (ShortcutPhase) -> Void)?
+    private var handler: ShortcutHandler?
     private var isDown = false
 
     private final class Resources {
@@ -167,7 +171,7 @@ final class SystemGlobalShortcut: GlobalShortcutRegistering {
         }
     }
 
-    func register(_ shortcut: GlobalShortcut, handler: @escaping @MainActor (ShortcutPhase) -> Void) throws {
+    func register(_ shortcut: GlobalShortcut, handler: @escaping ShortcutHandler) throws {
         guard let key = shortcut.hotKey else {
             let listener = try ChordListener(shortcut: shortcut, handler: handler)
             unregister()
@@ -185,10 +189,11 @@ final class SystemGlobalShortcut: GlobalShortcutRegistering {
                                                nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKey)
                 guard status == noErr else { return status }
                 let phase: ShortcutPhase = GetEventKind(event) == UInt32(kEventHotKeyPressed) ? .pressed : .released
+                let time = GetEventTime(event)
                 return MainActor.assumeIsolated {
                     let owner = Unmanaged<SystemGlobalShortcut>.fromOpaque(context).takeUnretainedValue()
                     guard hotKey.signature == SystemGlobalShortcut.signature, hotKey.id == owner.activeID else { return OSStatus(eventNotHandledErr) }
-                    owner.deliver(phase)
+                    owner.deliver(phase, at: time)
                     return noErr
                 }
             }, types.count, types, Unmanaged.passUnretained(self).toOpaque(), &resources.handler)
@@ -206,7 +211,7 @@ final class SystemGlobalShortcut: GlobalShortcutRegistering {
     }
 
     /// Key repeat can resend the press; only the first press and the matching release go through.
-    private func deliver(_ phase: ShortcutPhase) {
+    private func deliver(_ phase: ShortcutPhase, at time: TimeInterval) {
         switch phase {
         case .pressed:
             guard !isDown else { return }
@@ -215,7 +220,7 @@ final class SystemGlobalShortcut: GlobalShortcutRegistering {
             guard isDown else { return }
             isDown = false
         }
-        handler?(phase)
+        handler?(phase, time)
     }
 
     func requestInputMonitoring() -> Bool {
@@ -247,9 +252,9 @@ final class FakeGlobalShortcut: GlobalShortcutRegistering {
     var grantsInputMonitoringOnRequest = false
     private(set) var inputMonitoringRequests = 0
     private(set) var registered: GlobalShortcut?
-    private var handler: (@MainActor (ShortcutPhase) -> Void)?
+    private var handler: ShortcutHandler?
 
-    func register(_ shortcut: GlobalShortcut, handler: @escaping @MainActor (ShortcutPhase) -> Void) throws {
+    func register(_ shortcut: GlobalShortcut, handler: @escaping ShortcutHandler) throws {
         if rejectsRegistration { throw CocoaError(.featureUnsupported) }
         if shortcut.hotKey == nil, !inputMonitoringAllowed { throw GlobalShortcutError.inputMonitoringRequired }
         registered = shortcut
@@ -267,5 +272,7 @@ final class FakeGlobalShortcut: GlobalShortcutRegistering {
         return inputMonitoringAllowed
     }
 
-    func trigger(_ phase: ShortcutPhase) { handler?(phase) }
+    func trigger(_ phase: ShortcutPhase, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        handler?(phase, time)
+    }
 }

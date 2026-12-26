@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -67,7 +68,7 @@ struct ChordGesture {
 @MainActor
 final class ChordListener {
     private var gesture: ChordGesture
-    private let handler: @MainActor (ShortcutPhase) -> Void
+    private let handler: ShortcutHandler
     private let resources = Resources()
 
     private final class Resources {
@@ -80,7 +81,7 @@ final class ChordListener {
         }
     }
 
-    init(shortcut: GlobalShortcut, handler: @escaping @MainActor (ShortcutPhase) -> Void) throws {
+    init(shortcut: GlobalShortcut, handler: @escaping ShortcutHandler) throws {
         guard CGPreflightListenEventAccess() else { throw GlobalShortcutError.inputMonitoringRequired }
         gesture = ChordGesture(shortcut: shortcut)
         gesture.isStillDown = { CGEventSource.keyState(.combinedSessionState, key: $0) }
@@ -93,9 +94,10 @@ final class ChordListener {
                 let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
                 let flags = event.flags.rawValue
                 let repeating = type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+                let time = NSEvent(cgEvent: event)?.timestamp ?? ProcessInfo.processInfo.systemUptime
                 MainActor.assumeIsolated {
                     Unmanaged<ChordListener>.fromOpaque(context).takeUnretainedValue()
-                        .receive(type, code: code, flags: flags, repeating: repeating)
+                        .receive(type, code: code, flags: flags, repeating: repeating, at: time)
                 }
             }
             return Unmanaged.passUnretained(event)
@@ -107,20 +109,20 @@ final class ChordListener {
         CGEvent.tapEnable(tap: tap, enable: true)
     }
 
-    private func receive(_ type: CGEventType, code: UInt16, flags: UInt64, repeating: Bool) {
+    private func receive(_ type: CGEventType, code: UInt16, flags: UInt64, repeating: Bool, at time: TimeInterval) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             let ended = gesture.reset()
             if let tap = resources.tap, CGPreflightListenEventAccess() { CGEvent.tapEnable(tap: tap, enable: true) }
-            if let ended { deliver(ended) }
+            if let ended { deliver(ended, at: ProcessInfo.processInfo.systemUptime) }
         } else if let phase = gesture.read(type, code: code, flags: flags, repeating: repeating) {
-            deliver(phase)
+            deliver(phase, at: time)
         }
     }
 
     /// Leaves the tap callback first. The main queue keeps press and release in order.
-    private func deliver(_ phase: ShortcutPhase) {
+    private func deliver(_ phase: ShortcutPhase, at time: TimeInterval) {
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated { self?.handler(phase) }
+            MainActor.assumeIsolated { self?.handler(phase, time) }
         }
     }
 }
