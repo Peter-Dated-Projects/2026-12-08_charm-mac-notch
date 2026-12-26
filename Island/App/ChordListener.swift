@@ -94,7 +94,7 @@ final class ChordListener {
                 let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
                 let flags = event.flags.rawValue
                 let repeating = type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-                let time = NSEvent(cgEvent: event)?.timestamp ?? ProcessInfo.processInfo.systemUptime
+                let time = ChordListener.time(of: event, type: type)
                 MainActor.assumeIsolated {
                     Unmanaged<ChordListener>.fromOpaque(context).takeUnretainedValue()
                         .receive(type, code: code, flags: flags, repeating: repeating, at: time)
@@ -107,6 +107,14 @@ final class ChordListener {
         resources.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    /// When the keys moved. macOS's "your tap is now off" notices arrive here too and aren't events: making an
+    /// `NSEvent` of one raises, and the tap then stayed off until the app was relaunched.
+    nonisolated static func time(of event: CGEvent, type: CGEventType) -> TimeInterval {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard type != .tapDisabledByTimeout, type != .tapDisabledByUserInput else { return now }
+        return NSEvent(cgEvent: event)?.timestamp ?? now
     }
 
     private func receive(_ type: CGEventType, code: UInt16, flags: UInt64, repeating: Bool, at time: TimeInterval) {

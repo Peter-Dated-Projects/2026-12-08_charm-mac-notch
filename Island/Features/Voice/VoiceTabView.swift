@@ -51,7 +51,9 @@ struct VoiceTabView: View {
             RecordingView(store: store, since: since)
         case .transcribing:
             TranscribingView(store: store)
-        case .idle, .starting:
+        case .starting:
+            StatusMessage(symbol: "mic.fill", title: "Opening the microphone", message: "Speak once the timer starts.")
+        case .idle:
             if store.problem == .microphoneDenied {
                 StatusMessage(
                     symbol: "mic.slash.fill",
@@ -70,6 +72,7 @@ struct VoiceTabView: View {
     private var problemText: String? {
         switch store.problem {
         case .nothingHeard: "Nothing was heard. Check the microphone and try again."
+        case .releasedEarly: "You let go before the microphone was open. Hold until the timer starts."
         case .transcriptionFailed(let message): message
         case .microphoneDenied, nil: nil
         }
@@ -543,7 +546,7 @@ struct VoiceInputGlow: View {
 
     var body: some View {
         let cell = DesignTokens.voicePixel
-        VoiceGlow(meter: recorder.meter, levelProvider: { recorder.level }, theme: .dark, cornerRadius: cornerRadius) {
+        VoiceGlow(levelProvider: { recorder.level }, theme: .dark, cornerRadius: cornerRadius) {
             Color.clear
         }
         .layerEffect(ShaderLibrary.voicePixels(.float(cell)), maxSampleOffset: CGSize(width: cell, height: cell))

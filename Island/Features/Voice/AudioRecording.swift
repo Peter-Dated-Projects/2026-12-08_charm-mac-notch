@@ -1,15 +1,12 @@
 import AVFoundation
 import Accelerate
 import CoreAudio
-import VoiceGlowKit
 import os
 
-/// The microphone. The real one shares VoiceGlowKit's meter, so the glow and the recording hear the same input.
+/// The microphone.
 @MainActor
 protocol AudioRecording: AnyObject {
-    /// Set while recording from a real microphone; the glow reads its level and voice bands from it.
-    var meter: VoiceMeter? { get }
-    /// The input level, 0…1, for a glow without a meter.
+    /// The input level, 0…1, for the glow.
     var level: Double { get }
     /// The Core Audio UID of the microphone to record from. nil, or a device that isn't connected, means the system
     /// default. Read when a recording starts.
@@ -32,6 +29,7 @@ extension AudioRecording {
 
 enum RecordingError: Error {
     case denied
+    case noInput
 }
 
 struct AudioInput: Identifiable, Hashable {
@@ -40,20 +38,17 @@ struct AudioInput: Identifiable, Hashable {
     var id: String { uid }
 }
 
-/// Records through `VoiceMeter`, resampling each buffer to 16 kHz mono as it arrives.
+/// Records through its own `AVAudioEngine`, resampling each buffer to 16 kHz mono as it arrives.
 ///
-/// `VoiceMeter` only opens the system default input, so a chosen microphone gets its own `AVAudioEngine`. The glow
-/// then follows `level` alone, without the meter's voice bands.
+/// Opening a microphone can take seconds, so the engine is opened and closed on `queue`, never the main thread:
+/// there it froze the island and made macOS switch off the push-to-talk listener.
 @MainActor
 final class MicrophoneRecorder: AudioRecording {
-    private let voiceMeter = VoiceMeter()
-    private var collector: SampleCollector?
-    private var handler: UUID?
-    private var engine: AVAudioEngine?
+    private static let queue = DispatchQueue(label: "app.charm.Island.microphone", qos: .userInteractive)
+    private var capture: Capture?
     var inputDeviceUID: String?
 
-    var meter: VoiceMeter? { voiceMeter }
-    var level: Double { engine == nil ? voiceMeter.currentRMS() : collector?.level ?? 0 }
+    var level: Double { capture?.collector.level ?? 0 }
 
     func availableInputs() -> [AudioInput] { CoreAudioInputs.all() }
 
@@ -61,67 +56,55 @@ final class MicrophoneRecorder: AudioRecording {
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             guard await AVCaptureDevice.requestAccess(for: .audio) else { throw RecordingError.denied }
         }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { throw RecordingError.denied }
         guard shouldRecord() else { return false }
-        let collector = SampleCollector()
-        self.collector = collector
-        if let device = inputDeviceUID.flatMap(CoreAudioInputs.device(uid:)) {
-            guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-                _ = stop()
-                throw RecordingError.denied
-            }
-            do {
-                try startEngine(on: device, feeding: collector)
-                if shouldRecord() { return true }
-            } catch {
-                _ = stop()
-                throw error
-            }
-            _ = stop()
+        let uid = inputDeviceUID
+        let opened = try await withCheckedThrowingContinuation { continuation in
+            Self.queue.async { continuation.resume(with: Result { try Capture(deviceUID: uid) }) }
+        }
+        guard shouldRecord() else {
+            Self.queue.async { opened.close() }
             return false
         }
-        handler = voiceMeter.addBufferHandler { collector.append($0) }
-        do {
-            try await voiceMeter.start()
-            if shouldRecord() { return true }
-            _ = stop()
-            return false
-        } catch {
-            _ = stop()
-            if case VoiceMeter.MeterError.permissionDenied = error { throw RecordingError.denied }
-            throw error
-        }
+        capture = opened
+        return true
     }
 
     func samples(from start: Int) -> [Float] {
-        collector?.samples(from: start) ?? []
-    }
-
-    private func startEngine(on device: AudioDeviceID, feeding collector: SampleCollector) throws {
-        let engine = AVAudioEngine()
-        self.engine = engine
-        let input = engine.inputNode
-        var device = device
-        guard let unit = input.audioUnit else { throw VoiceMeter.MeterError.noInput }
-        let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-                                          &device, UInt32(MemoryLayout<AudioDeviceID>.size))
-        guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceMeter.MeterError.noInput }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in collector.append(buffer) }
-        try engine.start()
+        capture?.collector.samples(from: start) ?? []
     }
 
     func stop() -> [Float] {
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            self.engine = nil
+        guard let capture else { return [] }
+        self.capture = nil
+        Self.queue.async { capture.close() }
+        return capture.collector.samples()
+    }
+}
+
+/// One open microphone. The engine is only ever touched on the recorder's queue.
+private final class Capture: @unchecked Sendable {
+    let collector = SampleCollector()
+    private let engine = AVAudioEngine()
+
+    /// Opens the microphone with this Core Audio UID, or the system default when it's nil or not connected.
+    init(deviceUID: String?) throws {
+        let input = engine.inputNode
+        if var device = deviceUID.flatMap(CoreAudioInputs.device(uid:)) {
+            guard let unit = input.audioUnit else { throw RecordingError.noInput }
+            let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                              &device, UInt32(MemoryLayout<AudioDeviceID>.size))
+            guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
         }
-        voiceMeter.stop()
-        if let handler { voiceMeter.removeBufferHandler(handler) }
-        handler = nil
-        defer { collector = nil }
-        return collector?.samples() ?? []
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw RecordingError.noInput }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [collector] buffer, _ in collector.append(buffer) }
+        try engine.start()
+    }
+
+    func close() {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
     }
 }
 
@@ -133,7 +116,7 @@ private final class SampleCollector: @unchecked Sendable {
     private var collected: [Float] = []
     private var latestRMS = 0.0
 
-    /// RMS of the latest buffer, for the glow when there is no `VoiceMeter`.
+    /// RMS of the latest buffer, for the glow.
     var level: Double { lock.withLock { latestRMS } }
 
     func append(_ buffer: AVAudioPCMBuffer) {
@@ -223,8 +206,6 @@ final class FakeAudioRecorder: AudioRecording {
 
     var inputDeviceUID: String?
     var inputs = [AudioInput(uid: "fake-builtin", name: "MacBook Pro Microphone"), AudioInput(uid: "fake-usb", name: "USB Microphone")]
-
-    var meter: VoiceMeter? { nil }
 
     func availableInputs() -> [AudioInput] { inputs }
 

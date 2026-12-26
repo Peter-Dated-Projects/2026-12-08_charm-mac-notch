@@ -45,6 +45,8 @@ final class VoiceNotesStore {
     enum Problem: Equatable {
         case microphoneDenied
         case nothingHeard
+        /// The keys were let go while the microphone was still opening, so there is nothing to transcribe.
+        case releasedEarly
         case transcriptionFailed(String)
     }
 
@@ -99,6 +101,9 @@ final class VoiceNotesStore {
         // However a held recording ends, it is no longer hands-free.
         didSet { if heldRecord == nil, isHandsFree { isHandsFree = false } }
     }
+    /// The held recording whose microphone is still opening.
+    @ObservationIgnored private var startingHold: UUID?
+    /// Voice should come into view: the microphone is opening, recording has begun, or the final pass has.
     @ObservationIgnored var onTranscriptionBegan: () -> Void = {}
     /// The microphone couldn't start, so the problem needs showing.
     @ObservationIgnored var onRecordingFailed: () -> Void = {}
@@ -141,7 +146,14 @@ final class VoiceNotesStore {
 
     /// Records for as long as Return on Record, or the user's enabled push-to-talk shortcut, is held.
     func holdRecord() {
-        guard phase == .idle, model == .ready, heldRecord == nil else { return }
+        guard model == .ready, heldRecord == nil else { return }
+        // An earlier press was let go while its microphone was still opening: this one takes it over.
+        if phase == .starting, let startingHold {
+            heldRecord = startingHold
+            problem = nil
+            return
+        }
+        guard phase == .idle else { return }
         let id = UUID()
         heldRecord = id
         Task { [weak self] in await self?.record(heldBy: id) }
@@ -150,6 +162,7 @@ final class VoiceNotesStore {
     func releaseRecord() {
         guard heldRecord != nil else { return }
         heldRecord = nil
+        if phase == .starting { problem = .releasedEarly }
         if case .recording(let since) = phase {
             Task { [weak self] in
                 guard let self, self.phase == .recording(since: since) else { return }
@@ -180,6 +193,9 @@ final class VoiceNotesStore {
         committed = []
         committedSamples = 0
         phase = .starting
+        startingHold = id
+        defer { startingHold = nil }
+        onTranscriptionBegan()
         do {
             let started = try await recorder.start(while: { id == nil || id == heldRecord })
             guard started, id == nil || id == heldRecord else {

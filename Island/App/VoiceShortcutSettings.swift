@@ -23,9 +23,9 @@ final class VoiceShortcutSettings {
     /// the notch, or the time limit.
     @ObservationIgnored var isLatched: () -> Bool = { false }
     /// A press shorter than this is a tap.
-    @ObservationIgnored var tapLimit: Duration = .milliseconds(220)
+    @ObservationIgnored var tapLimit: Duration = .milliseconds(300)
     /// How long after one tap a second still makes a double-tap. Counted from the first tap's release.
-    @ObservationIgnored var doubleTapWindow: Duration = .milliseconds(300)
+    @ObservationIgnored var doubleTapWindow: Duration = .milliseconds(400)
 
     /// Where the shortcut is in a press, a double-tap or a hands-free recording.
     private enum Press {
