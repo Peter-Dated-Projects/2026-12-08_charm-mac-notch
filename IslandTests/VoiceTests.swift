@@ -107,6 +107,26 @@ final class VoiceTests: XCTestCase {
         store.discard()
     }
 
+    func testAMicrophonesChannelsAndStreamsAreAveragedIntoOne() throws {
+        // A stereo stream and a mono one, two frames each, as Core Audio hands them over.
+        var stereo: [Float] = [0.1, 0.2, 0.4, 0.5]
+        var single: [Float] = [0.3, 0.9]
+        let list = AudioBufferList.allocate(maximumBuffers: 2)
+        defer { free(list.unsafeMutablePointer) }
+        try stereo.withUnsafeMutableBytes { stereo in
+            try single.withUnsafeMutableBytes { single in
+                list[0] = AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(stereo.count), mData: stereo.baseAddress)
+                list[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(single.count), mData: single.baseAddress)
+                let buffer = try XCTUnwrap(CoreAudioInputs.mono(list.unsafePointer, sampleRate: 44_100))
+                XCTAssertEqual(buffer.frameLength, 2)
+                XCTAssertEqual(buffer.format.sampleRate, 44_100)
+                let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+                XCTAssertEqual(samples[0], 0.2, accuracy: 0.0001)
+                XCTAssertEqual(samples[1], 0.6, accuracy: 0.0001)
+            }
+        }
+    }
+
     /// Opt-in, because it opens this Mac's real microphone: `TEST_RUNNER_REAL_MICROPHONE=1 ./frieren.sh test unit`.
     /// Also checks the main thread keeps running while the microphone opens. The audio is thrown away.
     func testTheRealMicrophoneOpensOffTheMainThreadAndRecords() async throws {

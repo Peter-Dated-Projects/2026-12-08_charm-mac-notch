@@ -207,7 +207,7 @@ final class VoiceNotesStore {
             phase = .idle
             // The hold has nothing left to end.
             if id == heldRecord { heldRecord = nil }
-            problem = error is RecordingError ? .microphoneDenied : .transcriptionFailed(error.localizedDescription)
+            problem = error as? RecordingError == .denied ? .microphoneDenied : .transcriptionFailed(error.localizedDescription)
             onRecordingFailed()
             return
         }

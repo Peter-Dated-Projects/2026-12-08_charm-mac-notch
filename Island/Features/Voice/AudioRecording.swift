@@ -3,6 +3,8 @@ import Accelerate
 import CoreAudio
 import os
 
+private let log = Logger(subsystem: "app.charm.Island", category: "microphone")
+
 /// The microphone.
 @MainActor
 protocol AudioRecording: AnyObject {
@@ -27,9 +29,16 @@ extension AudioRecording {
     }
 }
 
-enum RecordingError: Error {
+enum RecordingError: LocalizedError {
     case denied
     case noInput
+
+    var errorDescription: String? {
+        switch self {
+        case .denied: "Microphone access is off."
+        case .noInput: "The microphone couldn't be opened. Try again, or choose another one in Settings."
+        }
+    }
 }
 
 struct AudioInput: Identifiable, Hashable {
@@ -38,13 +47,12 @@ struct AudioInput: Identifiable, Hashable {
     var id: String { uid }
 }
 
-/// Records through its own `AVAudioEngine`, resampling each buffer to 16 kHz mono as it arrives.
+/// Records the chosen microphone, resampling each buffer to 16 kHz mono as it arrives.
 ///
-/// Opening a microphone can take seconds, so the engine is opened and closed on `queue`, never the main thread:
+/// Opening a microphone can take seconds, so it is opened and closed on `Capture.queue`, never the main thread:
 /// there it froze the island and made macOS switch off the push-to-talk listener.
 @MainActor
 final class MicrophoneRecorder: AudioRecording {
-    private static let queue = DispatchQueue(label: "app.charm.Island.microphone", qos: .userInteractive)
     private var capture: Capture?
     var inputDeviceUID: String?
 
@@ -60,10 +68,10 @@ final class MicrophoneRecorder: AudioRecording {
         guard shouldRecord() else { return false }
         let uid = inputDeviceUID
         let opened = try await withCheckedThrowingContinuation { continuation in
-            Self.queue.async { continuation.resume(with: Result { try Capture(deviceUID: uid) }) }
+            Capture.queue.async { continuation.resume(with: Result { try Capture(deviceUID: uid) }) }
         }
         guard shouldRecord() else {
-            Self.queue.async { opened.close() }
+            Capture.queue.async { opened.close() }
             return false
         }
         capture = opened
@@ -77,34 +85,91 @@ final class MicrophoneRecorder: AudioRecording {
     func stop() -> [Float] {
         guard let capture else { return [] }
         self.capture = nil
-        Self.queue.async { capture.close() }
+        Capture.queue.async { capture.close() }
         return capture.collector.samples()
     }
 }
 
-/// One open microphone. The engine is only ever touched on the recorder's queue.
+/// One open microphone, read straight from Core Audio. Opened, checked and closed only on `queue`.
+///
+/// Not through `AVAudioEngine`: its input opens as a device joined to the speakers, which then has to be switched to
+/// the chosen microphone. macOS could answer that switch by stopping the engine just after it had started, so the
+/// recording heard nothing, or by never finishing opening it.
 private final class Capture: @unchecked Sendable {
+    static let queue = DispatchQueue(label: "app.charm.Island.microphone", qos: .userInteractive)
+    /// A Bluetooth microphone can take a second or two to send its first sound, so silence shorter than this is normal.
+    private static let longestGap = 3.0
+
     let collector = SampleCollector()
-    private let engine = AVAudioEngine()
+    private let deviceUID: String?
+    /// Where Core Audio delivers the sound. Not `queue`: stopping waits for the delivery in progress.
+    private let delivery = DispatchQueue(label: "app.charm.Island.microphone.delivery", qos: .userInteractive)
+    private let sampleRate = OSAllocatedUnfairLock(initialState: 0.0)
+    private var device = AudioDeviceID(kAudioObjectUnknown)
+    private var ioProc: AudioDeviceIOProcID?
+    private var isClosed = false
+    /// How much had been heard when it last grew, and when that was.
+    private var heard = (samples: 0, at: 0.0)
 
     /// Opens the microphone with this Core Audio UID, or the system default when it's nil or not connected.
     init(deviceUID: String?) throws {
-        let input = engine.inputNode
-        if var device = deviceUID.flatMap(CoreAudioInputs.device(uid:)) {
-            guard let unit = input.audioUnit else { throw RecordingError.noInput }
-            let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-                                              &device, UInt32(MemoryLayout<AudioDeviceID>.size))
-            guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
-        }
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw RecordingError.noInput }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [collector] buffer, _ in collector.append(buffer) }
-        try engine.start()
+        self.deviceUID = deviceUID
+        try open()
+        checkLater()
     }
 
     func close() {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        isClosed = true
+        shut()
+    }
+
+    private func open() throws {
+        guard let device = deviceUID.flatMap(CoreAudioInputs.device(uid:)) ?? CoreAudioInputs.systemDefault(),
+              let rate = CoreAudioInputs.sampleRate(of: device) else { throw RecordingError.noInput }
+        self.device = device
+        sampleRate.withLock { $0 = rate }
+        var status = AudioDeviceCreateIOProcIDWithBlock(&ioProc, device, delivery) { [collector, sampleRate] _, input, _, _, _ in
+            if let buffer = CoreAudioInputs.mono(input, sampleRate: sampleRate.withLock { $0 }) { collector.append(buffer) }
+        }
+        if status == noErr { status = AudioDeviceStart(device, ioProc) }
+        guard status == noErr else {
+            log.error("the microphone didn't open (\(status, privacy: .public))")
+            shut()
+            throw RecordingError.noInput
+        }
+        // Opening a Bluetooth headset's microphone can change its rate, and take a while.
+        sampleRate.withLock { $0 = CoreAudioInputs.sampleRate(of: device) ?? rate }
+        heard = (collector.count, ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func shut() {
+        if let ioProc {
+            AudioDeviceStop(device, ioProc)
+            AudioDeviceDestroyIOProcID(device, ioProc)
+        }
+        ioProc = nil
+    }
+
+    private func checkLater() {
+        Self.queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.check() }
+    }
+
+    /// Keeps a recording from sitting there hearing nothing: a microphone that was unplugged or has gone quiet is
+    /// opened again, or the system default in its place. What was heard so far stays.
+    private func check() {
+        guard !isClosed else { return }
+        defer { checkLater() }
+        let now = ProcessInfo.processInfo.systemUptime
+        let samples = collector.count
+        if samples != heard.samples { heard = (samples, now) }
+        if ioProc != nil, now - heard.at < Self.longestGap, let rate = CoreAudioInputs.sampleRate(of: device) {
+            // Another app can change the rate while it's open.
+            sampleRate.withLock { $0 = rate }
+            return
+        }
+        log.error("the microphone stopped sending sound; opening it again")
+        shut()
+        try? open()
     }
 }
 
@@ -128,7 +193,6 @@ private final class SampleCollector: @unchecked Sendable {
             }
             if converter?.inputFormat != buffer.format {
                 converter = AVAudioConverter(from: buffer.format, to: Self.format)
-                converter?.downmix = true
             }
             guard let converter else { return }
             let capacity = AVAudioFrameCount(Double(buffer.frameLength) * Self.format.sampleRate / buffer.format.sampleRate) + 64
@@ -149,12 +213,14 @@ private final class SampleCollector: @unchecked Sendable {
         }
     }
 
+    var count: Int { lock.withLock { collected.count } }
+
     func samples(from start: Int = 0) -> [Float] {
         lock.withLock { start < collected.count ? Array(collected[start...]) : [] }
     }
 }
 
-/// The Core Audio devices that have an input stream.
+/// The Core Audio devices that have an input stream, and what comes out of one.
 enum CoreAudioInputs {
     static func all() -> [AudioInput] {
         deviceIDs().compactMap { id in
@@ -166,6 +232,49 @@ enum CoreAudioInputs {
 
     static func device(uid: String) -> AudioDeviceID? {
         deviceIDs().first { hasInput($0) && string(kAudioDevicePropertyDeviceUID, of: $0) == uid }
+    }
+
+    static func systemDefault() -> AudioDeviceID? {
+        let device: AudioDeviceID? = number(kAudioHardwarePropertyDefaultInputDevice, of: AudioObjectID(kAudioObjectSystemObject), initial: 0)
+        return device == AudioDeviceID(kAudioObjectUnknown) ? nil : device
+    }
+
+    /// nil once the device is gone.
+    static func sampleRate(of id: AudioDeviceID) -> Double? {
+        number(kAudioDevicePropertyNominalSampleRate, of: id, initial: 0.0).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// Every channel of every stream, averaged into one. Core Audio hands them over as interleaved 32-bit floats
+    /// whatever the hardware uses.
+    static func mono(_ list: UnsafePointer<AudioBufferList>, sampleRate: Double) -> AVAudioPCMBuffer? {
+        let streams = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
+            .filter { $0.mData != nil && $0.mNumberChannels > 0 }
+        guard let frames = streams.map({ Int($0.mDataByteSize) / (MemoryLayout<Float>.size * Int($0.mNumberChannels)) }).min(), frames > 0,
+              let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let mono = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let length = vDSP_Length(frames)
+        vDSP_vclr(mono, 1, length)
+        var channels: Float = 0
+        for stream in streams {
+            guard let samples = stream.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            for channel in 0..<Int(stream.mNumberChannels) {
+                vDSP_vadd(samples + channel, vDSP_Stride(stream.mNumberChannels), mono, 1, mono, 1, length)
+                channels += 1
+            }
+        }
+        vDSP_vsdiv(mono, 1, &channels, mono, 1, length)
+        return buffer
+    }
+
+    private static func number<Value>(_ selector: AudioObjectPropertySelector, of id: AudioObjectID, initial: Value) -> Value? {
+        var address = AudioObjectPropertyAddress(mSelector: selector,
+                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var value = initial
+        var size = UInt32(MemoryLayout<Value>.size)
+        let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(id, &address, 0, nil, &size, $0) }
+        return status == noErr ? value : nil
     }
 
     private static func deviceIDs() -> [AudioDeviceID] {
