@@ -90,7 +90,10 @@ final class ChordListener {
         let mask = [CGEventType.flagsChanged, .keyDown, .keyUp].reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
                                          eventsOfInterest: mask, callback: { _, type, event, context in
-            if let context {
+            // Auto-paste's own ⌘V isn't the user joining another key to a held shortcut.
+            let isOwnPaste = (type == .keyDown || type == .keyUp)
+                && event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid())
+            if let context, !isOwnPaste {
                 let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
                 let flags = event.flags.rawValue
                 let repeating = type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0

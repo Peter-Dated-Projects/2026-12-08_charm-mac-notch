@@ -107,6 +107,26 @@ final class VoiceTests: XCTestCase {
         store.discard()
     }
 
+    func testAPressWhileTheLastNoteIsBeingWrittenRecordsOnceItIsDone() async {
+        let (store, _) = makeStore()
+        await store.record()
+        store.onTranscriptionBegan = { if store.phase == .transcribing { store.holdRecord() } }
+        await store.stop()
+        await TestSupport.waitUntil { store.isRecording }
+        XCTAssertTrue(store.isRecording, "the press isn't dropped")
+        XCTAssertEqual(store.notes.count, 1, "and the note it waited for is kept")
+
+        // Let go again before the note is done: nothing records, and Voice says why.
+        store.onTranscriptionBegan = {
+            guard store.phase == .transcribing else { return }
+            store.holdRecord()
+            store.releaseRecord()
+        }
+        await store.stop()
+        XCTAssertEqual(store.phase, .idle)
+        XCTAssertEqual(store.problem, .releasedEarly)
+    }
+
     func testAMicrophonesChannelsAndStreamsAreAveragedIntoOne() throws {
         // A stereo stream and a mono one, two frames each, as Core Audio hands them over.
         var stereo: [Float] = [0.1, 0.2, 0.4, 0.5]

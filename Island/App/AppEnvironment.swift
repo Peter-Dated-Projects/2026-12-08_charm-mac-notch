@@ -219,7 +219,8 @@ final class AppEnvironment {
         voice.onRecordingFailed = showVoice
         // Push-to-talk: record while the shortcut is held, transcribe on release. Focus stays in the user's app.
         voiceShortcuts.onPress = { [voice] in
-            guard voice.model == .ready, voice.phase == .idle || voice.phase == .starting else { return showVoice() }
+            // A note still being written: Voice shows it, and the recording starts when it's done.
+            if voice.model != .ready || voice.isRecording || voice.phase == .transcribing { showVoice() }
             voice.holdRecord()
         }
         voiceShortcuts.onRelease = { [voice] discard in

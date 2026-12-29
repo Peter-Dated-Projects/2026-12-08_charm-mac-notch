@@ -45,7 +45,7 @@ final class VoiceNotesStore {
     enum Problem: Equatable {
         case microphoneDenied
         case nothingHeard
-        /// The keys were let go while the microphone was still opening, so there is nothing to transcribe.
+        /// The keys were let go before the microphone was open, so there is nothing to transcribe.
         case releasedEarly
         case transcriptionFailed(String)
     }
@@ -153,16 +153,18 @@ final class VoiceNotesStore {
             problem = nil
             return
         }
-        guard phase == .idle else { return }
+        guard phase == .idle || phase == .transcribing else { return }
         let id = UUID()
         heldRecord = id
+        // The last note is still being written: `stop()` starts this recording as soon as it's done.
+        guard phase == .idle else { return }
         Task { [weak self] in await self?.record(heldBy: id) }
     }
 
     func releaseRecord() {
         guard heldRecord != nil else { return }
         heldRecord = nil
-        if phase == .starting { problem = .releasedEarly }
+        if phase == .starting || phase == .transcribing { problem = .releasedEarly }
         if case .recording(let since) = phase {
             Task { [weak self] in
                 guard let self, self.phase == .recording(since: since) else { return }
@@ -258,6 +260,8 @@ final class VoiceNotesStore {
         defer {
             phase = .idle
             progress = nil
+            // The shortcut was pressed again meanwhile, and is still held.
+            if let heldRecord { Task { [weak self] in await self?.record(heldBy: heldRecord) } }
         }
         await loadModel()
         do {
